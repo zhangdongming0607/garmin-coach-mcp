@@ -1,191 +1,456 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
+<script>if ("IntersectionObserver" in window) document.documentElement.classList.add("js");</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>garmin-coach-mcp · 开源透明的佳明跑步数据 AI 教练</title>
 <meta name="description" content="基于佳明官方 Personal API 的跑步教练 MCP：补齐佳明未开放的高阶指标，每个数都标明来源，算法与参数全部公开。">
+<meta property="og:title" content="garmin-coach-mcp · 每个数都说得清来源的佳明跑步 AI 教练">
+<meta property="og:description" content="补齐佳明 API 未开放的训练负荷、跑力、准备度、恢复时间。算法开源，欢迎校准。">
+<meta name="theme-color" content="#070b14">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070b14'/%3E%3Cpath d='M8 36h12l5-14 8 26 6-18 4 6h13' fill='none' stroke='%2334d399' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #0b1220; --panel: #111a2e; --panel2: #16213a; --line: #24314f;
-    --text: #e6ebf5; --muted: #9aa7c2; --accent: #3ddc97; --accent2: #5aa9ff; --warn: #ffb547;
-    --garmin: #5aa9ff; --computed: #3ddc97; --derived: #ffb547;
+    --bg: #070b14; --bg2: #0a101d; --panel: rgba(255,255,255,.035); --panel-solid: #0f1626; --line: rgba(255,255,255,.08); --line2: rgba(255,255,255,.14);
+    --text: #eef2fa; --muted: #95a1b9; --faint: #6b7791;
+    --green: #34d399; --blue: #60a5fa; --amber: #fbbf24; --rose: #fb7185;
+    --garmin: var(--blue); --computed: var(--green); --derived: var(--amber);
+    --radius: 18px; --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  a { color: var(--accent2); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
-  header.hero { padding: 88px 0 64px; background: radial-gradient(1200px 500px at 20% -10%, #1d3a5f 0%, transparent 60%), radial-gradient(900px 400px at 90% 0%, #17423a 0%, transparent 55%); border-bottom: 1px solid var(--line); }
-  .eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .08em; font-size: 13px; text-transform: uppercase; }
-  h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.15; margin: 12px 0 18px; letter-spacing: -.01em; }
-  h1 em { font-style: normal; color: var(--accent); }
-  .lead { font-size: 19px; color: var(--muted); max-width: 760px; }
-  .btns { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
-  .btn { display: inline-block; padding: 11px 20px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: var(--panel); }
-  .btn.primary { background: var(--accent); color: #062018; border-color: var(--accent); }
-  .btn:hover { text-decoration: none; filter: brightness(1.08); }
-  section { padding: 64px 0; border-bottom: 1px solid var(--line); }
-  h2 { font-size: 28px; margin: 0 0 8px; }
-  .sub { color: var(--muted); margin: 0 0 28px; }
-  .grid { display: grid; gap: 16px; }
-  .g2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-  .g3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
-  .card h3 { margin: 0 0 8px; font-size: 18px; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+  body { margin: 0; font: 16px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1;
+    background: radial-gradient(900px 520px at 12% -8%, rgba(52,211,153,.13), transparent 60%), radial-gradient(800px 480px at 95% 4%, rgba(96,165,250,.14), transparent 60%), radial-gradient(700px 500px at 50% 110%, rgba(251,191,36,.06), transparent 60%); }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { color: #93c5fd; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  code { font-family: var(--mono); font-size: .88em; background: rgba(255,255,255,.07); padding: 2px 7px; border-radius: 6px; color: #dbe6ff; }
+
+  /* nav */
+  nav { position: sticky; top: 0; z-index: 50; backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); background: rgba(7,11,20,.72); border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; letter-spacing: -.01em; }
+  .brand:hover { color: var(--text); }
+  .brand svg { width: 28px; height: 28px; }
+  nav .links { display: flex; gap: 22px; margin-left: auto; font-size: 14.5px; }
+  nav .links a { color: var(--muted); }
+  nav .links a:hover { color: var(--text); }
+  .gh { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 1px solid var(--line2); border-radius: 10px; color: var(--text); font-size: 14px; font-weight: 600; }
+  .gh:hover { color: var(--text); background: rgba(255,255,255,.05); }
+  .gh svg { width: 17px; height: 17px; fill: currentColor; }
+
+  /* hero */
+  .hero { padding: 84px 0 72px; }
+  .hero .wrap { display: grid; grid-template-columns: 1.12fr 1fr; gap: 56px; align-items: center; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 13px 5px 6px; border: 1px solid var(--line2); border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--panel); }
+  .pill b { background: rgba(52,211,153,.15); color: var(--green); padding: 1px 9px; border-radius: 999px; font-size: 12px; }
+  h1 { font-size: clamp(34px, 4.6vw, 54px); line-height: 1.1; margin: 22px 0 20px; letter-spacing: -.025em; font-weight: 800; }
+  .grad { background: linear-gradient(92deg, var(--green) 0%, #5eead4 45%, var(--blue) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { font-size: 18.5px; color: var(--muted); margin: 0; max-width: 560px; }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 32px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 12px; font-weight: 650; border: 1px solid var(--line2); color: var(--text); background: var(--panel); transition: transform .15s, background .15s, box-shadow .15s; }
+  .btn:hover { color: var(--text); transform: translateY(-1px); background: rgba(255,255,255,.07); }
+  .btn.primary { background: linear-gradient(135deg, #34d399, #10b981); color: #032018; border-color: transparent; box-shadow: 0 8px 28px -8px rgba(52,211,153,.6); }
+  .btn.primary:hover { box-shadow: 0 12px 34px -8px rgba(52,211,153,.75); }
+  .ecg { display: block; width: 100%; max-width: 560px; height: 54px; margin-top: 36px; opacity: .9; }
+  .ecg path { fill: none; stroke: url(#ecgGrad); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1400; stroke-dashoffset: 1400; animation: draw 3.2s ease-out .3s forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+
+  /* chat mock */
+  .chat { position: relative; background: linear-gradient(180deg, rgba(20,28,46,.92), rgba(12,18,32,.92)); border: 1px solid var(--line2); border-radius: 22px; box-shadow: 0 30px 80px -30px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.02) inset; overflow: hidden; }
+  .chat::before { content: ""; position: absolute; inset: -1px; border-radius: 22px; padding: 1px; background: linear-gradient(140deg, rgba(52,211,153,.5), transparent 35%, transparent 65%, rgba(96,165,250,.45)); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; }
+  .chat-bar { display: flex; align-items: center; gap: 7px; padding: 13px 16px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--faint); }
+  .chat-bar i { width: 11px; height: 11px; border-radius: 50%; background: #2a3448; display: inline-block; }
+  .chat-bar span { margin-left: 8px; }
+  .chat-body { padding: 20px; display: grid; gap: 14px; }
+  .msg-user { justify-self: end; max-width: 88%; background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff; padding: 11px 15px; border-radius: 16px 16px 4px 16px; font-size: 14.5px; line-height: 1.6; }
+  .msg-ai { max-width: 96%; background: rgba(255,255,255,.04); border: 1px solid var(--line); padding: 14px 16px; border-radius: 16px 16px 16px 4px; font-size: 14.5px; }
+  .msg-ai .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+  .msg-ai .row:last-of-type { border-bottom: 0; }
+  .msg-ai .k { color: var(--muted); }
+  .msg-ai .v { font-weight: 700; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .msg-ai .foot { margin-top: 8px; font-size: 12.5px; color: var(--faint); line-height: 1.6; }
+  .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; letter-spacing: .01em; }
+  .tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .t-garmin { color: var(--garmin); background: rgba(96,165,250,.12); }
+  .t-computed { color: var(--computed); background: rgba(52,211,153,.12); }
+  .t-derived { color: var(--derived); background: rgba(251,191,36,.12); }
+
+  /* stats */
+  .stats { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(255,255,255,.015); }
+  .stats .wrap { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .stat { padding: 26px 20px; text-align: center; border-right: 1px solid var(--line); }
+  .stat:last-child { border-right: 0; }
+  .stat b { display: block; font-size: 30px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 14px; }
+
+  /* sections */
+  section { padding: 96px 0; }
+  .kicker { font-size: 13px; font-weight: 700; letter-spacing: .12em; color: var(--green); text-transform: uppercase; }
+  h2 { font-size: clamp(28px, 3.4vw, 38px); line-height: 1.2; margin: 10px 0 14px; letter-spacing: -.02em; font-weight: 800; }
+  .sub { color: var(--muted); margin: 0 0 40px; max-width: 720px; font-size: 17px; }
+  h3 { font-size: 19px; margin: 0 0 8px; letter-spacing: -.01em; }
+  .grid { display: grid; gap: 18px; }
+  .g2 { grid-template-columns: repeat(2, 1fr); }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .card { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; transition: border-color .2s, transform .2s, background .2s; }
+  .card:hover { border-color: var(--line2); background: rgba(255,255,255,.05); transform: translateY(-2px); }
   .card p { margin: 0; color: var(--muted); }
-  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid currentColor; margin-right: 6px; white-space: nowrap; }
-  .t-garmin { color: var(--garmin); } .t-computed { color: var(--computed); } .t-derived { color: var(--derived); }
-  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; font-size: 15px; }
-  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { background: var(--panel2); color: var(--muted); font-weight: 600; font-size: 13px; }
+  .icon { width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; margin-bottom: 18px; }
+  .icon svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ic-green { color: var(--green); background: rgba(52,211,153,.12); }
+  .ic-blue { color: var(--blue); background: rgba(96,165,250,.12); }
+  .ic-amber { color: var(--amber); background: rgba(251,191,36,.12); }
+
+  /* install */
+  .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-bottom: 26px; }
+  .flow .card { padding: 22px 24px; }
+  .num { font-family: var(--mono); font-size: 13px; color: var(--green); font-weight: 700; letter-spacing: .05em; }
+  .prompt { position: relative; background: #050912; border: 1px solid var(--line2); border-radius: var(--radius); padding: 54px 26px 24px; white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.85 var(--mono); color: #cfe0ff; box-shadow: 0 20px 60px -30px rgba(52,211,153,.35); }
+  .prompt::before { content: "发给你的 AI 助手"; position: absolute; top: 16px; left: 26px; font: 600 12.5px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: var(--faint); letter-spacing: .04em; }
+  .copy { position: absolute; top: 11px; right: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 9px; border: 1px solid var(--line2); background: rgba(255,255,255,.06); color: var(--text); cursor: pointer; font: 600 13px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; transition: background .15s; }
+  .copy:hover { background: rgba(255,255,255,.12); }
+  .copy.done { background: rgba(52,211,153,.18); border-color: rgba(52,211,153,.5); color: var(--green); }
+  .note { color: var(--faint); font-size: 14.5px; margin-top: 16px; }
+  .human { margin-top: 56px; }
+  .human .grid { grid-template-columns: repeat(4, 1fr); }
+  .human .card { padding: 22px; }
+  .human .card p { font-size: 14.5px; }
+  .time { position: absolute; top: 20px; right: 20px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  /* sources */
+  .tier { border-top: 3px solid; }
+  .tier.garmin { border-top-color: var(--garmin); } .tier.computed { border-top-color: var(--computed); } .tier.derived { border-top-color: var(--derived); }
+  .tier h3 { margin-top: 14px; }
+  .tier ul { margin: 14px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 7px; }
+  .tier li { font-size: 13px; color: var(--muted); padding: 3px 10px; border-radius: 8px; background: rgba(255,255,255,.05); }
+  .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 28px; margin-top: 56px; align-items: start; }
+  .code { background: #050912; border: 1px solid var(--line2); border-radius: var(--radius); padding: 22px 24px; font: 13.5px/1.8 var(--mono); color: #c9d6ee; overflow-x: auto; white-space: pre; }
+  .code .c { color: #5c6a85; } .code .s { color: #a5d6ff; } .code .kg { color: var(--garmin); } .code .kc { color: var(--computed); } .code .kd { color: var(--derived); }
+  .split p { color: var(--muted); }
+  .split ul { color: var(--muted); padding-left: 20px; margin: 12px 0 0; }
+  .split li { margin: 6px 0; }
+
+  /* tables */
+  .tbl { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 15px 18px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: rgba(255,255,255,.03); color: var(--faint); font-weight: 600; font-size: 12.5px; letter-spacing: .06em; }
+  tbody tr { transition: background .15s; }
+  tbody tr:hover { background: rgba(255,255,255,.025); }
   tr:last-child td { border-bottom: 0; }
-  .ok { color: var(--accent); font-weight: 700; } .wait { color: var(--warn); font-weight: 700; } .no { color: var(--muted); font-weight: 700; }
-  .prompt { position: relative; background: #070d18; border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; white-space: pre-wrap; font: 14.5px/1.75 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d6e2ff; }
-  .copy { position: absolute; top: 12px; right: 12px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; font-size: 13px; }
-  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0; }
-  .steps li { counter-increment: s; position: relative; padding: 0 0 18px 44px; }
-  .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; color: var(--accent); }
-  .steps b { color: var(--text); }
-  .note { color: var(--muted); font-size: 14px; margin-top: 14px; }
-  .cta { background: linear-gradient(135deg, #123a32, #132a4a); border: 1px solid var(--line); border-radius: 18px; padding: 36px; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; background: var(--panel2); padding: 1px 6px; border-radius: 6px; }
-  footer { padding: 36px 0 56px; color: var(--muted); font-size: 14px; }
-  @media (max-width: 640px) { th, td { padding: 10px; font-size: 14px; } .hide-sm { display: none; } }
+  td:first-child { font-weight: 600; }
+  td.dim { color: var(--muted); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding: 3px 11px; border-radius: 999px; white-space: nowrap; }
+  .ok { color: var(--green); background: rgba(52,211,153,.12); }
+  .wait { color: var(--amber); background: rgba(251,191,36,.12); }
+  .no { color: var(--muted); background: rgba(255,255,255,.06); }
+
+  /* roadmap */
+  .road { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .road::before { content: ""; position: absolute; top: 9px; left: 9px; right: 9px; height: 2px; background: linear-gradient(90deg, var(--green) 0 25%, var(--line2) 25%); }
+  .step { position: relative; padding-top: 34px; }
+  .step::before { content: ""; position: absolute; top: 0; left: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); border: 2px solid var(--line2); }
+  .step.done::before { background: var(--green); border-color: var(--green); box-shadow: 0 0 0 5px rgba(52,211,153,.15); }
+  .step b { display: block; margin-bottom: 6px; }
+  .step p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .step small { display: inline-block; margin-bottom: 8px; font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--faint); }
+  .step.done small { color: var(--green); }
+
+  /* cta */
+  .cta { position: relative; overflow: hidden; border-radius: 26px; padding: 56px; border: 1px solid var(--line2); background: radial-gradient(600px 300px at 0% 0%, rgba(52,211,153,.18), transparent 60%), radial-gradient(600px 300px at 100% 100%, rgba(96,165,250,.18), transparent 60%), var(--panel-solid); }
+  .cta h2 { margin-top: 0; }
+  .cta .sub { margin-bottom: 30px; }
+  .cta .compare { position: absolute; right: 56px; top: 50%; transform: translateY(-50%); display: grid; gap: 10px; font-size: 14px; }
+  .cta .compare div { display: flex; justify-content: space-between; gap: 28px; padding: 12px 18px; border-radius: 12px; background: rgba(5,9,18,.65); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .cta .compare span { color: var(--muted); }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  footer a { color: var(--muted); }
+
+  .js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
+  .js .reveal.in { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { .js .reveal { opacity: 1; transform: none; transition: none; } .ecg path { animation: none; stroke-dashoffset: 0; } html { scroll-behavior: auto; } }
+
+  @media (max-width: 980px) {
+    .hero .wrap, .split { grid-template-columns: 1fr; }
+    .g3, .flow { grid-template-columns: 1fr; }
+    .human .grid, .road { grid-template-columns: repeat(2, 1fr); }
+    .road::before { display: none; }
+    .cta .compare { position: static; transform: none; margin-top: 32px; max-width: 360px; }
+    nav .links { display: none; }
+    .gh { margin-left: auto; }
+  }
+  @media (max-width: 640px) {
+    section { padding: 72px 0; }
+    .hero { padding: 56px 0 56px; }
+    .stats .wrap { grid-template-columns: repeat(2, 1fr); }
+    .stat:nth-child(2) { border-right: 0; }
+    .stat:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+    .g2, .human .grid, .road { grid-template-columns: 1fr; }
+    .cta { padding: 34px 24px; }
+    th, td { padding: 12px; font-size: 14px; }
+    .hide-sm { display: none; }
+    .msg-ai .row { flex-wrap: wrap; gap: 4px 12px; }
+    .msg-ai .v { white-space: normal; flex-wrap: wrap; }
+    .prompt { padding: 54px 18px 20px; font-size: 13.5px; }
+    .code { font-size: 12.5px; padding: 18px; }
+  }
 </style>
 </head>
 <body>
 
-<header class="hero">
+<nav>
   <div class="wrap">
-    <div class="eyebrow">garmin-coach-mcp · 开源 · MIT</div>
-    <h1>让 AI 读懂你的佳明跑步数据，<br><em>每个数都说得清来源</em></h1>
-    <p class="lead">基于佳明官方 Personal API 的跑步教练 MCP，原生支持中国区与国际区。补齐佳明 API 没开放的训练负荷、跑力、准备度、恢复时间等指标——算法、参数、文献全部公开，欢迎一起校准。</p>
-    <div class="btns">
-      <a class="btn primary" href="#install">交给 AI 安装</a>
-      <a class="btn" href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/METRICS.md">指标说明</a>
-      <a class="btn" href="https://github.com/zhangdongming0607/garmin-coach-mcp">GitHub 仓库</a>
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#111a2c"/><path d="M8 36h12l5-14 8 26 6-18 4 6h13" fill="none" stroke="#34d399" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      garmin-coach-mcp
+    </a>
+    <div class="links">
+      <a href="#vision">愿景</a>
+      <a href="#install">安装</a>
+      <a href="#sources">数据来源</a>
+      <a href="#clients">客户端</a>
+      <a href="#roadmap">路线图</a>
+      <a href="#feedback">反馈校准</a>
+    </div>
+    <a class="gh" href="https://github.com/zhangdongming0607/garmin-coach-mcp">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <span class="pill"><b>开源 · MIT</b> 基于佳明官方 Personal API · 中国区 / 国际区</span>
+      <h1>让 AI 读懂你的<br>佳明跑步数据，<br><span class="grad">每个数都说得清来源</span></h1>
+      <p class="lead">补齐佳明 API 没开放的训练负荷、跑力、准备度、恢复时间。哪些是佳明原样给的、哪些是我们算的，逐字段标注；公式、参数、文献全部公开，欢迎一起校准。</p>
+      <div class="btns">
+        <a class="btn primary" href="#install">交给 AI 安装 →</a>
+        <a class="btn" href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/METRICS.md">查看算法与参数</a>
+      </div>
+      <svg class="ecg" viewBox="0 0 560 54" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="ecgGrad" x1="0" x2="1"><stop offset="0" stop-color="#34d399" stop-opacity=".15"/><stop offset=".5" stop-color="#34d399"/><stop offset="1" stop-color="#60a5fa"/></linearGradient></defs>
+        <path d="M0 30h70l10-8 8 8h40l8-22 12 40 10-28 6 10h60l8-6 8 6h50l8-22 12 40 10-28 6 10h60l8-6 8 6h50l8-22 12 40 10-28 6 10h52"/>
+      </svg>
+    </div>
+
+    <div class="chat reveal" aria-label="示例对话">
+      <div class="chat-bar"><i></i><i></i><i></i><span>你的 AI 助手 · 已接入 garmin-coach</span></div>
+      <div class="chat-body">
+        <div class="msg-user">我最近 7 天跑了多少？跑力和佳明 VO2max 分别多少？注明来源。</div>
+        <div class="msg-ai">
+          <div class="row"><span class="k">近 7 天跑量</span><span class="v">2 次 · 18.8 km <span class="tag t-computed">精确计算</span></span></div>
+          <div class="row"><span class="k">佳明 VO2max</span><span class="v">51.7 <span class="tag t-garmin">佳明原样</span></span></div>
+          <div class="row"><span class="k">跑力 VDOT</span><span class="v">45.2 <span class="tag t-derived">推算</span></span></div>
+          <div class="row"><span class="k">今日准备度</span><span class="v">黄灯 · 恢复约 42 h <span class="tag t-derived">推算</span></span></div>
+          <div class="foot">跑力由 Daniels–Gilbert 方程按你的配速与心率推算，与手表 VO2max 算法不同，数值不可直接比较。</div>
+        </div>
+      </div>
     </div>
   </div>
 </header>
 
+<div class="stats">
+  <div class="wrap">
+    <div class="stat"><b>8</b><span>个 MCP 工具</span></div>
+    <div class="stat"><b>3</b><span>级数据来源标注</span></div>
+    <div class="stat"><b>200+</b><span>项单元测试</span></div>
+    <div class="stat"><b class="grad">0</b><span>个数由大模型计算</span></div>
+  </div>
+</div>
+
 <section id="vision">
   <div class="wrap">
-    <h2>愿景</h2>
-    <p class="sub">佳明手表上的高阶指标用的是不公开的算法，官方 API 也不开放这些数。我们想把它补上，并且做成完全透明的。</p>
+    <div class="kicker reveal">Vision</div>
+    <h2 class="reveal">开源、透明、可校准的跑步数据</h2>
+    <p class="sub reveal">佳明手表上的高阶指标用的是不公开的算法，官方 API 也不开放这些数。我们想把它补上，并且做成完全透明的。</p>
     <div class="grid g3">
-      <div class="card"><h3>把数据对齐</h3><p>佳明 API 不给、但跑者需要的指标，用公开的运动科学方法补齐，并尽量和手表对齐；其他平台（如高驰）有而佳明没有的有用指标，也会逐步补上。</p></div>
-      <div class="card"><h3>开源透明</h3><p>每个数都标明是佳明原样给的还是我们算的；算的部分，公式、参数默认值、参考文献全部公开，谁都能复算，文档和代码由测试自动比对。</p></div>
-      <div class="card"><h3>一起校准</h3><p>推算值和手表、比赛成绩差得多？把两边的数告诉我们。反馈越多，默认参数调得越准，每次调整的记录同样公开。</p></div>
+      <div class="card reveal">
+        <div class="icon ic-green"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
+        <h3>把数据对齐</h3>
+        <p>佳明 API 不给、但跑者需要的指标，用公开的运动科学方法补齐，并尽量和手表对齐；其他平台（如高驰）有而佳明没有的有用指标，也会逐步补上。</p>
+      </div>
+      <div class="card reveal">
+        <div class="icon ic-blue"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div>
+        <h3>开源透明</h3>
+        <p>每个数都标明是佳明原样给的还是我们算的；算的部分，公式、参数默认值、参考文献全部公开，谁都能复算，文档和代码由测试自动比对。</p>
+      </div>
+      <div class="card reveal">
+        <div class="icon ic-amber"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></div>
+        <h3>一起校准</h3>
+        <p>推算值和手表、比赛成绩差得多？把两边的数告诉我们。反馈越多，默认参数调得越准，每次调整的记录同样公开。</p>
+      </div>
     </div>
   </div>
 </section>
 
 <section id="install">
   <div class="wrap">
-    <h2>安装：交给你的 AI 助手</h2>
-    <p class="sub">不用自己敲命令。把下面这段话发给能执行终端命令的 AI 助手（Hermes、Codex、Cursor、Claude Code、WorkBuddy、豆包工作“本地电脑”模式等）。</p>
-    <div class="prompt" id="prompt"><button class="copy" type="button" onclick="copyPrompt()">复制</button>请帮我安装 garmin-coach-mcp（读取佳明跑步数据的 MCP 服务）。
+    <div class="kicker reveal">Install</div>
+    <h2 class="reveal">安装？交给你的 AI 助手</h2>
+    <p class="sub reveal">不用自己敲命令。任何能执行终端命令的 AI 助手都行：Hermes、Codex、Cursor、Claude Code、WorkBuddy、豆包工作“本地电脑”模式……</p>
+    <div class="flow">
+      <div class="card reveal"><div class="num">01</div><h3>复制下面这段话</h3><p>点右上角“复制”。</p></div>
+      <div class="card reveal"><div class="num">02</div><h3>发给你的 AI 助手</h3><p>它会读安装说明，下载、配置、接入它自己。</p></div>
+      <div class="card reveal"><div class="num">03</div><h3>按提示做两三件小事</h3><p>生成佳明 Key、点一下“信任”，见下方。</p></div>
+    </div>
+    <div class="prompt reveal" id="prompt"><button class="copy" type="button" onclick="copyPrompt(this)">复制</button>请帮我安装 garmin-coach-mcp（读取佳明跑步数据的 MCP 服务）。
 完整安装说明在 https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/INSTALL.md
 请先读完“给 AI 助手的执行清单”，再一步步执行：下载代码、装好依赖、把它接入你自己（当前这个客户端）。
 遇到需要我亲自操作的步骤（比如生成佳明 API Key、在界面上点“信任”），请停下来告诉我具体怎么做。
 最后调用 garmin_auth_status 确认连通，并告诉我可以问哪些问题。</div>
-    <p class="note">想自己动手或 AI 卡住了：<a href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/INSTALL.md">详细安装步骤</a>。</p>
+    <p class="note">想自己动手或 AI 卡住了：<a href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/INSTALL.md">详细安装步骤 →</a></p>
 
-    <h3 style="margin-top:40px">需要你亲自做的事</h3>
-    <ol class="steps">
-      <li><b>生成佳明 Personal API Key</b>（1 分钟）：登录 <a href="https://connect.garmin.cn/app/settings/personalApiToken">中国区</a> / <a href="https://connect.garmin.com/app/settings/personalApiToken">国际区</a> 网页点“创建”。电脑网页报 429 就用手机打开。</li>
-      <li><b>保存 Key</b>（30 秒）：推荐在终端自己运行 AI 给你的 <code>set-key</code> 命令并粘贴，Key 不经过 AI；也可以直接发给 AI 代存。</li>
-      <li><b>部分客户端点一下</b>（1 分钟）：豆包工作填“自定义连接器”表单，WorkBuddy 点“信任”，Claude 桌面版重启。</li>
-      <li><b>每年续一次</b>：Key 最长 1 年有效，到期重新生成。</li>
-    </ol>
-    <p class="note">Key 只保存在你自己电脑上，仅本人可读；不用了在佳明网页删掉立即失效。本工具只读，不能修改你的佳明账号。</p>
+    <div class="human">
+      <h3 class="reveal" style="font-size:22px;margin-bottom:20px">需要你亲自做的事</h3>
+      <div class="grid">
+        <div class="card reveal"><span class="time">1 分钟</span><div class="num">KEY</div><h3>生成 API Key</h3><p>登录 <a href="https://connect.garmin.cn/app/settings/personalApiToken">中国区</a> / <a href="https://connect.garmin.com/app/settings/personalApiToken">国际区</a> 网页点“创建”。电脑报 429 就用手机打开。</p></div>
+        <div class="card reveal"><span class="time">30 秒</span><div class="num">SAVE</div><h3>保存 Key</h3><p>推荐在终端自己运行 AI 给你的 <code>set-key</code> 命令并粘贴，Key 不经过 AI。</p></div>
+        <div class="card reveal"><span class="time">1 分钟</span><div class="num">CLICK</div><h3>部分客户端点一下</h3><p>豆包工作填“自定义连接器”表单，WorkBuddy 点“信任”，Claude 桌面版重启。</p></div>
+        <div class="card reveal"><span class="time">每年</span><div class="num">RENEW</div><h3>每年续一次</h3><p>Key 最长 1 年有效，到期重新生成。不用了在网页删掉立即失效。</p></div>
+      </div>
+      <p class="note">Key 只保存在你自己电脑上（仅本人可读）。本工具只读，不能修改你的佳明账号。</p>
+    </div>
   </div>
 </section>
 
 <section id="sources">
   <div class="wrap">
-    <h2>数据是怎么来的</h2>
-    <p class="sub">每个工具的返回都带 <code>data_sources</code>，逐字段标明来源，并要求 AI 引用推算值时必须注明“推算”，不能说成手表数据。</p>
+    <div class="kicker reveal">Data provenance</div>
+    <h2 class="reveal">每个数，都标明从哪来</h2>
+    <p class="sub reveal">每个工具的返回都带 <code>data_sources</code>，逐字段标明来源，并要求 AI 引用推算值时必须注明“推算”，不能说成手表数据。</p>
     <div class="grid g3">
-      <div class="card"><span class="tag t-garmin">garmin</span><h3 style="margin-top:10px">佳明原样</h3><p>官方 API 原样返回，只做单位换算。睡眠、HRV、静息心率、身体电量、佳明 VO2max、训练效果 TE……</p></div>
-      <div class="card"><span class="tag t-computed">computed</span><h3 style="margin-top:10px">精确计算</h3><p>对佳明原始数据（含 .fit 逐秒记录）的确定性计算，可复核，不是估算。剔除等红灯后的移动配速、心率漂移、每公里分段……</p></div>
-      <div class="card"><span class="tag t-derived">derived</span><h3 style="margin-top:10px">推算</h3><p>佳明 API 没开放的指标，用公开方法推算，和手表数值会不同。训练负荷、跑力、成绩预测、准备度、恢复时间……</p></div>
+      <div class="card tier garmin reveal"><span class="tag t-garmin">garmin</span><h3>佳明原样</h3><p>官方 API 原样返回，只做单位换算。</p><ul><li>睡眠</li><li>HRV</li><li>静息心率</li><li>身体电量</li><li>佳明 VO2max</li><li>训练效果 TE</li></ul></div>
+      <div class="card tier computed reveal"><span class="tag t-computed">computed</span><h3>精确计算</h3><p>对佳明原始数据（含 .fit 逐秒记录）的确定性计算，可复核，不是估算。</p><ul><li>移动配速</li><li>停顿剔除</li><li>心率漂移</li><li>每公里分段</li><li>HRV 基线</li></ul></div>
+      <div class="card tier derived reveal"><span class="tag t-derived">derived</span><h3>推算</h3><p>佳明 API 没开放的指标，用公开方法推算，和手表数值会不同。</p><ul><li>训练负荷</li><li>跑力</li><li>成绩预测</li><li>准备度</li><li>恢复时间</li></ul></div>
     </div>
 
-    <h3 style="margin-top:40px">主要算法</h3>
-    <table>
-      <thead><tr><th>指标</th><th>标注</th><th>怎么算</th><th class="hide-sm">依据</th></tr></thead>
-      <tbody>
-        <tr><td>移动配速 / 停顿</td><td><span class="tag t-computed">computed</span></td><td>.fit 逐秒速度 &lt; 0.8 m/s 或采样中断 &gt; 15 秒记为停顿</td><td class="hide-sm">—</td></tr>
-        <tr><td>有氧解耦率（心率漂移）</td><td><span class="tag t-computed">computed</span></td><td>前后半程“速度 ÷ 心率”的下降比例，&lt; 5% 为有氧达标</td><td class="hide-sm">Friel / TrainingPeaks</td></tr>
-        <tr><td>训练负荷 CTL / ATL / TSB</td><td><span class="tag t-derived">derived</span></td><td>每次活动按心率算 TRIMP，再做 42 天 / 7 天指数平均</td><td class="hide-sm">Banister 1991；Coggan PMC</td></tr>
-        <tr><td>急慢性负荷比 ACWR</td><td><span class="tag t-derived">derived</span></td><td>近 7 天负荷 ÷ 近 28 天周均负荷，&gt; 1.5 为高风险</td><td class="hide-sm">Gabbett 2016</td></tr>
-        <tr><td>跑力 VDOT</td><td><span class="tag t-derived">derived</span></td><td>按配速和心率估算耗氧，用比赛强度的跑步做个人校准</td><td class="hide-sm">Daniels–Gilbert；Swain 1994</td></tr>
-        <tr><td>成绩预测 / 训练配速</td><td><span class="tag t-derived">derived</span></td><td>由跑力反解 Daniels 方程</td><td class="hide-sm">Daniels</td></tr>
-        <tr><td>今日准备度</td><td><span class="tag t-derived">derived</span></td><td>睡眠、HRV、静息心率、身体电量、负荷逐项加减分，阈值全部公开</td><td class="hide-sm">教练经验阈值</td></tr>
-        <tr><td>预计恢复时间</td><td><span class="tag t-derived">derived</span></td><td>“最近训练 TE 分档”“负荷回落”“红灯兜底”三者取最大</td><td class="hide-sm">教练经验 + PMC</td></tr>
-      </tbody>
-    </table>
-    <p class="note">完整公式、全部参数默认值、参考文献和与手表的已知差异：<a href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/METRICS.md">指标说明</a>。所有计算由 Python 纯函数完成并有单元测试，大模型一个数都不算。</p>
+    <div class="split">
+      <div class="reveal">
+        <h3 style="font-size:22px">AI 收到的是什么样</h3>
+        <p>以“跑力”工具为例，返回末尾附一份来源清单。路径越具体越优先，<code>a[]</code> 表示列表中每一项。</p>
+        <ul>
+          <li>测试保证每个工具返回的<strong>每个字段</strong>都有标注</li>
+          <li>推算结果另带 <code>provenance</code>：方法、输入、文档链接</li>
+          <li>大模型只负责解释，一个数都不算</li>
+        </ul>
+      </div>
+      <div class="code reveal"><span class="c">// get_running_fitness 返回（节选）</span>
+"data_sources": {
+  "rule": <span class="s">"…derived 向用户引用时必须注明“推算”…"</span>,
+  <span class="kg">"garmin"</span>: [
+    <span class="s">"garmin_vo2max"</span>,
+    <span class="s">"heart_rate.lactate_threshold_hr_bpm"</span>
+  ],
+  <span class="kc">"computed"</span>: [<span class="s">"garmin_vo2max.change_90d"</span>],
+  <span class="kd">"derived"</span>: [<span class="s">"running_fitness"</span>]
+}</div>
+    </div>
+
+    <h3 class="reveal" style="font-size:22px;margin:64px 0 20px">主要算法</h3>
+    <div class="tbl reveal">
+      <table>
+        <thead><tr><th>指标</th><th>标注</th><th>怎么算</th><th class="hide-sm">依据</th></tr></thead>
+        <tbody>
+          <tr><td>移动配速 / 停顿</td><td><span class="tag t-computed">computed</span></td><td class="dim">.fit 逐秒速度 &lt; 0.8 m/s 或采样中断 &gt; 15 秒记为停顿</td><td class="hide-sm dim">—</td></tr>
+          <tr><td>有氧解耦率（心率漂移）</td><td><span class="tag t-computed">computed</span></td><td class="dim">前后半程“速度 ÷ 心率”的下降比例，&lt; 5% 为有氧达标</td><td class="hide-sm dim">Friel / TrainingPeaks</td></tr>
+          <tr><td>训练负荷 CTL / ATL / TSB</td><td><span class="tag t-derived">derived</span></td><td class="dim">每次活动按心率算 TRIMP，再做 42 天 / 7 天指数平均</td><td class="hide-sm dim">Banister 1991；Coggan PMC</td></tr>
+          <tr><td>急慢性负荷比 ACWR</td><td><span class="tag t-derived">derived</span></td><td class="dim">近 7 天负荷 ÷ 近 28 天周均负荷，&gt; 1.5 为高风险</td><td class="hide-sm dim">Gabbett 2016</td></tr>
+          <tr><td>跑力 VDOT</td><td><span class="tag t-derived">derived</span></td><td class="dim">按配速和心率估算耗氧，用比赛强度的跑步做个人校准</td><td class="hide-sm dim">Daniels–Gilbert；Swain 1994</td></tr>
+          <tr><td>成绩预测 / 训练配速</td><td><span class="tag t-derived">derived</span></td><td class="dim">由跑力反解 Daniels 方程</td><td class="hide-sm dim">Daniels</td></tr>
+          <tr><td>今日准备度</td><td><span class="tag t-derived">derived</span></td><td class="dim">睡眠、HRV、静息心率、身体电量、负荷逐项加减分，阈值全部公开</td><td class="hide-sm dim">教练经验阈值</td></tr>
+          <tr><td>预计恢复时间</td><td><span class="tag t-derived">derived</span></td><td class="dim">“最近训练 TE 分档”“负荷回落”“红灯兜底”三者取最大</td><td class="hide-sm dim">教练经验 + PMC</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">完整公式、全部参数默认值、参考文献和与手表的已知差异：<a href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/METRICS.md">指标说明 →</a></p>
   </div>
 </section>
 
 <section id="clients">
   <div class="wrap">
-    <h2>支持的 AI 客户端</h2>
-    <p class="sub">任何支持本地（stdio）MCP 的客户端都能用。实测情况（2026-12-08，Mac）：</p>
-    <table>
-      <thead><tr><th>客户端</th><th>状态</th><th>说明</th></tr></thead>
-      <tbody>
-        <tr><td>Hermes（含微信）</td><td class="ok">已实测</td><td>真实问答正常，识别 8 个工具</td></tr>
-        <tr><td>Codex CLI</td><td class="ok">已实测</td><td>真实问答正常，正确区分“推算跑力”和“佳明 VO2max”</td></tr>
-        <tr><td>Cursor</td><td class="ok">已实测</td><td>命令行 cursor-agent 实测；编辑器共用同一份配置</td></tr>
-        <tr><td>豆包工作（豆包电脑版）</td><td class="wait">待测</td><td>官方支持“自定义连接器 → STDIO”，待登录账号后实测</td></tr>
-        <tr><td>WorkBuddy</td><td class="wait">待测</td><td>官方支持本地 MCP（~/.workbuddy/mcp.json），待登录账号后实测</td></tr>
-        <tr><td>Claude Code</td><td class="no">未完成</td><td>配置命令已给出，本机账号原因未跑通问答</td></tr>
-        <tr><td>Claude 桌面版、Trae 等</td><td class="no">未测</td><td>按通用 JSON 配置即可</td></tr>
-      </tbody>
-    </table>
-    <p class="note">你跑通了某个客户端？<a href="https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=client.yml">告诉我们</a>，我们会更新这张表。</p>
+    <div class="kicker reveal">Clients</div>
+    <h2 class="reveal">支持的 AI 客户端</h2>
+    <p class="sub reveal">任何支持本地（stdio）MCP 的客户端都能用。下面是实测情况（2026-12-08，Mac）。</p>
+    <div class="tbl reveal">
+      <table>
+        <thead><tr><th>客户端</th><th>状态</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>Hermes（含微信）</td><td><span class="status ok">已实测</span></td><td class="dim">真实问答正常，识别 8 个工具</td></tr>
+          <tr><td>Codex CLI</td><td><span class="status ok">已实测</span></td><td class="dim">真实问答正常，正确区分“推算跑力”和“佳明 VO2max”</td></tr>
+          <tr><td>Cursor</td><td><span class="status ok">已实测</span></td><td class="dim">命令行 cursor-agent 实测；编辑器共用同一份配置</td></tr>
+          <tr><td>豆包工作（豆包电脑版）</td><td><span class="status wait">待测</span></td><td class="dim">官方支持“自定义连接器 → STDIO”，待登录账号后实测</td></tr>
+          <tr><td>WorkBuddy</td><td><span class="status wait">待测</span></td><td class="dim">官方支持本地 MCP（~/.workbuddy/mcp.json），待登录账号后实测</td></tr>
+          <tr><td>Claude Code</td><td><span class="status no">未完成</span></td><td class="dim">配置命令已给出，本机账号原因未跑通问答</td></tr>
+          <tr><td>Claude 桌面版、Trae 等</td><td><span class="status no">未测</span></td><td class="dim">按通用 JSON 配置即可</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">你跑通了某个客户端？<a href="https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=client.yml">告诉我们 →</a> 我们会更新这张表。</p>
   </div>
 </section>
 
 <section id="roadmap">
   <div class="wrap">
-    <h2>路线图</h2>
-    <div class="grid g2">
-      <div class="card"><h3>已完成</h3><p>官方 API 直连（国区 / 国际区）、.fit 逐秒复盘、训练负荷、跑力与成绩预测、准备度红黄绿灯、恢复时间、逐字段来源标注。</p></div>
-      <div class="card"><h3>接下来</h3><p>阈值心率 / 阈值配速自动识别 → 马拉松能力评级 → 负荷焦点（低有氧 / 高有氧 / 无氧）→ 开放个人调参。佳明官方 API 只读，暂不支持把课表写回手表。</p></div>
+    <div class="kicker reveal">Roadmap</div>
+    <h2 class="reveal">路线图</h2>
+    <p class="sub reveal">新增推算指标沿用同一套规矩：公式、输入、参数表（与代码自动比对）、文献、单元测试缺一不可。</p>
+    <div class="road reveal">
+      <div class="step done"><small>已完成</small><b>核心指标与来源标注</b><p>官方 API 直连、.fit 逐秒复盘、训练负荷、跑力与成绩预测、准备度、恢复时间、逐字段来源标注。</p></div>
+      <div class="step"><small>计划中</small><b>阈值心率 / 配速自动识别</b><p>从 .fit 找持续 20–60 分钟的稳定高强度段。</p></div>
+      <div class="step"><small>计划中</small><b>马拉松能力评级 · 负荷焦点</b><p>基于跑力、长距离与周跑量；按 TE 与心率区间推算低有氧 / 高有氧 / 无氧。</p></div>
+      <div class="step"><small>计划中</small><b>开放个人调参</b><p>最大 / 静息心率、时间常数、准备度阈值等可自行调整。官方 API 只读，暂不支持写课表到手表。</p></div>
     </div>
   </div>
 </section>
 
-<section id="feedback" style="border-bottom:0">
+<section id="feedback" style="padding-top:24px">
   <div class="wrap">
-    <div class="cta">
-      <h2>帮我们把数据校准得更准</h2>
-      <p class="sub" style="margin-bottom:22px">推算值和手表显示、实际比赛成绩差得多？提交一条校准反馈，写上两边的数和手表型号即可（不需要上传任何原始文件或 Key）。</p>
-      <div class="btns" style="margin-top:0">
-        <a class="btn primary" href="https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=calibration.yml">提交校准反馈</a>
-        <a class="btn" href="https://github.com/zhangdongming0607/garmin-coach-mcp/issues">查看所有反馈</a>
+    <div class="cta reveal">
+      <div style="max-width:560px">
+        <div class="kicker">Calibrate with us</div>
+        <h2>帮我们把数据校准得更准</h2>
+        <p class="sub">推算值和手表显示、实际比赛成绩差得多？提交一条校准反馈，写上两边的数和手表型号即可，不需要上传任何原始文件或 Key。</p>
+        <div class="btns" style="margin-top:0">
+          <a class="btn primary" href="https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=calibration.yml">提交校准反馈 →</a>
+          <a class="btn" href="https://github.com/zhangdongming0607/garmin-coach-mcp/issues">查看所有反馈</a>
+        </div>
+      </div>
+      <div class="compare" aria-hidden="true">
+        <div><span>本工具 · 跑力</span><b>45.2</b></div>
+        <div><span>手表 · VO2max</span><b>51.7</b></div>
+        <div><span>10K 实际成绩</span><b>?</b></div>
       </div>
     </div>
   </div>
 </section>
 
 <footer>
-  <div class="wrap">本项目与佳明（Garmin）公司无关联，仅调用佳明公开的 Personal API。MIT License · <a href="https://github.com/zhangdongming0607/garmin-coach-mcp">GitHub</a></div>
+  <div class="wrap">
+    <span>本项目与佳明（Garmin）公司无关联，仅调用佳明公开的 Personal API。</span>
+    <span>MIT License · <a href="https://github.com/zhangdongming0607/garmin-coach-mcp">GitHub</a> · <a href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/METRICS.md">指标说明</a> · <a href="https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/INSTALL.md">安装</a></span>
+  </div>
 </footer>
 
 <script>
-  function copyPrompt() {
+  function copyPrompt(btn) {
     const box = document.getElementById("prompt");
     const text = [...box.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join("").trim();
-    navigator.clipboard.writeText(text).then(() => {
-      const b = box.querySelector(".copy"); b.textContent = "已复制"; setTimeout(() => (b.textContent = "复制"), 1500);
-    });
+    const done = () => { btn.textContent = "已复制 ✓"; btn.classList.add("done"); setTimeout(() => { btn.textContent = "复制"; btn.classList.remove("done"); }, 1600); };
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done); return; }
+    const ta = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); done();
   }
+  const io = "IntersectionObserver" in window && new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+  }), { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+  document.querySelectorAll(".reveal").forEach(el => io ? io.observe(el) : el.classList.add("in"));
 </script>
 </body>
 </html>

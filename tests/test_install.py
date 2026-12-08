@@ -74,7 +74,7 @@ def _readme_prompt() -> str:
 
 def test_site_and_readme_share_the_same_install_prompt() -> None:
     site = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
-    block = re.search(r'<div class="prompt" id="prompt">(.*?)</div>', site, re.S).group(1)
+    block = re.search(r'<div[^>]*\bid="prompt"[^>]*>(.*?)</div>', site, re.S).group(1)
     assert re.sub(r"<button.*?</button>", "", block, flags=re.S).strip() == _readme_prompt()
 
 
