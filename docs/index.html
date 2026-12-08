@@ -312,7 +312,7 @@
       <div class="grid">
         <div class="card reveal"><span class="time">1 分钟</span><div class="num">KEY</div><h3>生成 API Key</h3><p>登录 <a href="https://connect.garmin.cn/app/settings/personalApiToken">中国区</a> / <a href="https://connect.garmin.com/app/settings/personalApiToken">国际区</a> 网页点“创建”。电脑报 429 就用手机打开。</p></div>
         <div class="card reveal"><span class="time">30 秒</span><div class="num">SAVE</div><h3>保存 Key</h3><p>推荐在终端自己运行 AI 给你的 <code>set-key</code> 命令并粘贴，Key 不经过 AI。</p></div>
-        <div class="card reveal"><span class="time">1 分钟</span><div class="num">CLICK</div><h3>部分客户端点一下</h3><p>豆包工作填“自定义连接器”表单，WorkBuddy 点“信任”，Claude 桌面版重启。</p></div>
+        <div class="card reveal"><span class="time">1 分钟</span><div class="num">CLICK</div><h3>部分客户端操作一下</h3><p>豆包工作手动填“新建自定义连接器”表单，WorkBuddy 完全重启（如提示则点“信任”），Claude 桌面版重启。</p></div>
         <div class="card reveal"><span class="time">每年</span><div class="num">RENEW</div><h3>每年续一次</h3><p>Key 最长 1 年有效，到期重新生成。不用了在网页删掉立即失效。</p></div>
       </div>
       <p class="note">Key 只保存在你自己电脑上（仅本人可读）。本工具只读，不能修改你的佳明账号。</p>
@@ -383,11 +383,12 @@
         <thead><tr><th>客户端</th><th>状态</th><th>说明</th></tr></thead>
         <tbody>
           <tr><td>Hermes（含微信）</td><td><span class="status ok">已实测</span></td><td class="dim">真实问答正常，识别 8 个工具</td></tr>
-          <tr><td>Codex CLI</td><td><span class="status ok">已实测</span></td><td class="dim">真实问答正常，正确区分“推算跑力”和“佳明 VO2max”</td></tr>
-          <tr><td>Cursor</td><td><span class="status ok">已实测</span></td><td class="dim">命令行 cursor-agent 实测；编辑器共用同一份配置</td></tr>
-          <tr><td>豆包工作（豆包电脑版）</td><td><span class="status wait">待测</span></td><td class="dim">官方支持“自定义连接器 → STDIO”，待登录账号后实测</td></tr>
-          <tr><td>WorkBuddy</td><td><span class="status wait">待测</span></td><td class="dim">官方支持本地 MCP（~/.workbuddy/mcp.json），待登录账号后实测</td></tr>
+          <tr><td>Codex CLI 0.172</td><td><span class="status ok">已实测</span></td><td class="dim">真实问答正常，正确区分“推算跑力”和“佳明 VO2max”</td></tr>
+          <tr><td>Cursor（cursor-agent 2026.12.04）</td><td><span class="status ok">已实测</span></td><td class="dim">命令行实测通过；编辑器共用同一份配置</td></tr>
+          <tr><td>WorkBuddy 5.12.3</td><td><span class="status ok">已实测</span></td><td class="dim">AI 能全程自行安装并写入 <code>~/.workbuddy/mcp.json</code>，完全重启后识别 8 个工具，真实问答正确区分来源</td></tr>
+          <tr><td>豆包工作（豆包电脑版 2.38.20）</td><td><span class="status ok">已实测</span></td><td class="dim">AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”手动填表；本地电脑模式下真实问答正确区分来源</td></tr>
           <tr><td>Claude Code</td><td><span class="status no">未完成</span></td><td class="dim">配置命令已给出，本机账号原因未跑通问答</td></tr>
+          <tr><td>Gemini CLI</td><td><span class="status no">未完成</span></td><td class="dim">本机已停止支持个人账号，无法实测</td></tr>
           <tr><td>Claude 桌面版、Trae 等</td><td><span class="status no">未测</span></td><td class="dim">按通用 JSON 配置即可</td></tr>
         </tbody>
       </table>

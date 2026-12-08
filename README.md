@@ -47,7 +47,7 @@ AI 能做大部分步骤，下面这几件只能你自己来：
 |---|---|---|
 | 安装时 | 登录佳明网页，**生成 Personal API Key**（[中国区](https://connect.garmin.cn/app/settings/personalApiToken) / [国际区](https://connect.garmin.com/app/settings/personalApiToken)）。电脑网页报 429 就用手机打开 | 1 分钟 |
 | 安装时 | **保存 Key**：推荐在终端自己运行 AI 给你的 `set-key` 命令并粘贴，Key 不经过 AI；也可以直接发给 AI 代存 | 30 秒 |
-| 安装时（部分客户端） | 在界面上点一下：豆包工作要填“自定义连接器”表单，WorkBuddy 要点“信任”，Claude 桌面版要重启 | 1 分钟 |
+| 安装时（部分客户端） | 在界面上操作一下：豆包工作需手动填“新建自定义连接器”表单，WorkBuddy 需完全重启（如提示则点“信任”），Claude 桌面版需重启 | 1 分钟 |
 | 每年一次 | Key 最长 1 年有效，到期后重新生成并保存 | 1 分钟 |
 
 Key 只保存在你自己电脑上（`~/.config/garmin/`，仅本人可读）。不用了就在佳明网页删掉 Key，立即失效。本工具**只读**，不能修改你的佳明账号。
@@ -62,8 +62,8 @@ Key 只保存在你自己电脑上（`~/.config/garmin/`，仅本人可读）。
 | Hermes（含微信） | ✅ 已实测 | 真实问答正常；`hermes mcp test` 识别 8 个工具 |
 | Codex CLI 0.172 | ✅ 已实测 | 真实问答正常，正确区分“推算跑力”和“佳明 VO2max” |
 | Cursor（cursor-agent 2026.12.04） | ✅ 已实测 | 同上；Cursor 编辑器与命令行共用同一份 MCP 配置 |
-| 豆包工作（豆包电脑版） | 🕒 待测 | 官方支持“自定义连接器 → STDIO”；本机未安装，需要登录账号后实测 |
-| WorkBuddy | 🕒 待测 | 官方支持 `~/.workbuddy/mcp.json` 本地 MCP；本机未安装，需要登录账号后实测 |
+| WorkBuddy 5.12.3 | ✅ 已实测 | AI 能全程自行安装并写入 `~/.workbuddy/mcp.json`，完全重启后识别 8 个工具，真实问答正确区分来源 |
+| 豆包工作（豆包电脑版 2.38.20） | ✅ 已实测 | AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”界面手动填表；本地电脑模式下真实问答正确区分来源 |
 | Claude Code | ⚠️ 未完成 | 配置命令已给出；本机 Claude Code 账号余额不足，未能跑通问答 |
 | Gemini CLI | ⚠️ 未完成 | 本机 Gemini CLI 已停止支持个人账号，无法实测 |
 | Claude 桌面版、Trae 等 | 未测 | 支持本地 MCP，按通用 JSON 配置即可 |
