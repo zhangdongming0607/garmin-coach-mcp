@@ -34,6 +34,10 @@ NOT_PARAMETERS = {
     "RUNNING_TYPE_KEYS",
     "ACTIVITY_PAGE_SIZE",
     "MAX_ACTIVITY_PAGES",
+    "ACTIVITY_COMPUTED_FIELDS",
+    "ANCHOR_SOURCE_TIER",
+    "FIT_SOURCES",
+    "READINESS_SOURCES",
 }
 
 ROW = re.compile(r'^\|\s*`(\w+)\.([A-Z][A-Z0-9_]*)(?:\["(\w+)"\])?`\s*\|\s*`([^`]+)`\s*\|', re.M)

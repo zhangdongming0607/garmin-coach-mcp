@@ -3,6 +3,7 @@ name = "garmin-coach-mcp"
 version = "0.1.0"
 description = "Lightweight, deterministic Garmin running coach MCP server built on Garmin's official Personal API (.cn & .com)"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fitdecode>=0.10.0",

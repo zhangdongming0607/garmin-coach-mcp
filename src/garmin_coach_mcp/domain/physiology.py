@@ -25,15 +25,14 @@ def _running_zone_entry(zones_raw: Any) -> dict[str, Any]:
     return zones_raw if isinstance(zones_raw, dict) else {}
 
 
-def _extract_sex(profile_raw: Any) -> str:
-    if not isinstance(profile_raw, dict):
-        return "male"
-    for container in (profile_raw.get("userData"), profile_raw):
-        if isinstance(container, dict):
-            g = container.get("gender")
-            if isinstance(g, str) and g:
-                return "female" if g.strip().lower().startswith("f") else "male"
-    return "male"
+def _extract_sex(profile_raw: Any) -> tuple[str, str]:
+    if isinstance(profile_raw, dict):
+        for container in (profile_raw.get("userData"), profile_raw):
+            if isinstance(container, dict):
+                g = container.get("gender")
+                if isinstance(g, str) and g:
+                    return ("female" if g.strip().lower().startswith("f") else "male"), "garmin_profile"
+    return "male", "default"
 
 
 def resolve_physiology(
@@ -73,14 +72,28 @@ def resolve_physiology(
         rest_hr_source = "default"
 
     zones = parse_garmin_hr_zones(zones_raw, fallback_max_hr=int(max_hr))
+    sex, sex_source = _extract_sex(profile_raw)
     return {
         "max_hr": float(max_hr),
         "max_hr_source": max_hr_source,
         "rest_hr": float(rest_hr),
         "rest_hr_source": rest_hr_source,
         "lactate_threshold_hr": entry.get("lactateThresholdHeartRateUsed"),
-        "sex": _extract_sex(profile_raw),
+        "sex": sex,
+        "sex_source": sex_source,
         "zones": zones,
         "zone_floors": [float(z.low_bpm) for z in zones] if len(zones) == 5 else [],
         "zone_method": entry.get("trainingMethod"),
+        "zones_source": "garmin_hr_zones" if isinstance(entry.get("zone1Floor"), (int, float)) else "default_pct_max_hr",
     }
+
+
+# Which provenance tier each anchor-selection outcome belongs to.
+ANCHOR_SOURCE_TIER = {
+    "garmin_hr_zones": "garmin",
+    "garmin_profile": "garmin",
+    "observed_activity_max": "computed",
+    "median_daily_rhr_14d": "computed",
+    "default": "derived",
+    "default_pct_max_hr": "derived",
+}

@@ -8,6 +8,8 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
 | `computed` | 对佳明原始数据（活动摘要、`.fit` 逐秒记录）做的**精确计算**，换谁按同样规则算都是这个数，不是估算 | 手表上多数没有这个指标；有的话口径可能不同（见各节说明） |
 | `derived` | 佳明 Personal API **没有开放**的高阶指标，我们用公开运动科学公式**推算**（训练负荷、跑力、成绩预测、准备度、恢复时间） | **不一样**。佳明用的是 Firstbeat 私有算法，我们只能用公开模型逼近 |
 
+每个工具的返回还带一份 `data_sources`，按字段路径列出每个字段属于哪一类（路径越具体越优先），并附一句给 AI 的规则：引用 `derived` 字段时必须注明“推算”，不能说成佳明手表的数。测试 `tests/test_data_sources.py` 保证每个工具返回的每个字段都有标注。
+
 几条原则：
 
 - **大模型一个数都不算**：所有数字都由 `src/garmin_coach_mcp/domain/` 下的纯函数确定性算出，并有单元测试。
@@ -175,20 +177,20 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
 
 **① 单次负荷：Banister TRIMP**（所有运动类型都计入）
 
-\[
+$$
 \text{TRIMP} = t_{\text{移动分钟}} \times HR_r \times k_1 \times e^{k_2 \times HR_r},\qquad HR_r = \frac{HR_{\text{平均}} - HR_{\text{静息}}}{HR_{\text{最大}} - HR_{\text{静息}}}
-\]
+$$
 
-- \(HR_r\) 截断到 [0, 1]。
-- 男性 \(k_1, k_2\) = 0.64, 1.92；女性 = 0.86, 1.67（Banister 1991）。
+- $HR_r$ 截断到 [0, 1]。
+- 男性 $k_1, k_2$ = 0.64, 1.92；女性 = 0.86, 1.67（Banister 1991）。
 - 心率储备（最大 − 静息）≤ `training_load.MIN_HR_RESERVE_BPM`，或活动缺心率时，这次活动不计负荷。
 - 每天的负荷 = 当天所有活动 TRIMP 之和。
 
 **② 体能 CTL / 疲劳 ATL / 状态 TSB（PMC 模型）**
 
-\[
+$$
 \text{ATL}_t = \text{ATL}_{t-1} + \frac{L_t - \text{ATL}_{t-1}}{7},\qquad \text{CTL}_t = \text{CTL}_{t-1} + \frac{L_t - \text{CTL}_{t-1}}{42}
-\]
+$$
 
 - 拉取的历史 = 报告天数 + `service.LOAD_HISTORY_EXTRA_DAYS` 天。
 - 为减少冷启动偏差，CTL/ATL 初值取历史最前 `training_load.SEED_DAYS` 天的日均负荷。
@@ -197,9 +199,9 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
 
 **③ 急慢性负荷比 ACWR**
 
-\[
+$$
 \text{ACWR} = \frac{\text{近 7 天负荷之和}}{\text{近 28 天负荷之和} \div 4}
-\]
+$$
 
 历史不足 28 天不计算。分档依据 Gabbett 2016：< 0.8 偏低，0.8–1.3 安全，1.3–1.5 偏快，> 1.5 高风险。
 
@@ -274,16 +276,16 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
 
 **② 单次估算（心率模型，Runalyze 思路）**
 
-\[
+$$
 \text{VO}_2(v) = -4.60 + 0.182258\,v + 0.000104\,v^2 \quad (v\ \text{单位 m/min，Daniels–Gilbert 跑步耗氧方程})
-\]
+$$
 
-\[
+$$
 \%\text{VO}_2\text{max} = \frac{\%HR_{\max} - 0.37}{0.64}\ \ (\text{Swain 1994}),\qquad \text{估算 VO}_2\text{max} = \frac{\text{VO}_2(v)}{\%\text{VO}_2\text{max}}
-\]
+$$
 
-- \(v\) = 距离 ÷ 移动时长。
-- \(\%\text{VO}_2\text{max}\) ≤ `fitness.MIN_VO2_FRACTION` 时丢弃，> 1 时按 1 算。
+- $v$ = 距离 ÷ 移动时长。
+- $\%\text{VO}_2\text{max}$ ≤ `fitness.MIN_VO2_FRACTION` 时丢弃，> 1 时按 1 算。
 
 **③ 当前跑力**
 - 近 `fitness.FITNESS_WINDOW_DAYS` 天各次估算值，**按移动时长加权平均**。
@@ -293,9 +295,9 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
 - 近 `fitness.RACE_EFFORT_LOOKBACK_DAYS` 天内，如果有平均心率 ≥ `fitness.RACE_EFFORT_HR_FRACTION` × 最大心率的跑步，视为比赛强度。
 - 用它的纯配速算 VDOT（Daniels–Gilbert）：
 
-\[
+$$
 \text{VDOT} = \frac{\text{VO}_2(v)}{0.8 + 0.1894393\,e^{-0.012778\,t} + 0.2989558\,e^{-0.1932605\,t}}\quad (t\ \text{为分钟})
-\]
+$$
 
 - 取 VDOT 最高的一次，**校准系数 = 该次纯配速 VDOT ÷ 该次心率模型估算值**，限制在 [`fitness.CALIBRATION_FACTOR_MIN`, `fitness.CALIBRATION_FACTOR_MAX`]。
 - 当前跑力 = 心率模型加权值 × 校准系数。
@@ -413,7 +415,7 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
 取下面三项的**最大值**，`drivers` 字段会说明是哪一项决定的：
 
 1. **最近一次训练**：在最近 `recovery_time.LOOKBACK_HOURS` 小时内结束的活动中，按佳明 TE（有氧/无氧取较大者）查表得到建议恢复时长，减去训练结束后已经过去的时间，取剩余最多的那次。分档见下表 `recovery_time.TE_RECOVERY_TIERS`（TE 2.0–2.9 → 12 h，3.0–3.9 → 24 h，4.0–4.9 → 48 h，≥ 5.0 → 72 h），这是常见教练经验，不是佳明的算法。
-2. **累计负荷**：假设接下来完全休息，按 PMC 模型连续衰减，\(\text{TSB}(t) = \text{CTL}\,e^{-t/42} - \text{ATL}\,e^{-t/7}\)，求 TSB 回到 ≥ `recovery_time.TSB_RECOVERED_THRESHOLD` 所需的时间。最多投影 `recovery_time.MAX_PROJECTION_DAYS` 天。
+2. **累计负荷**：假设接下来完全休息，按 PMC 模型连续衰减，$\text{TSB}(t) = \text{CTL}\,e^{-t/42} - \text{ATL}\,e^{-t/7}$，求 TSB 回到 ≥ `recovery_time.TSB_RECOVERED_THRESHOLD` 所需的时间。最多投影 `recovery_time.MAX_PROJECTION_DAYS` 天。
 3. **生理兜底**：当天准备度为红灯时，至少 `recovery_time.RED_FLOOR_HOURS` 小时。
 
 时间计算用活动的 `startTimeGMT`，与本机时区无关；“完全恢复时刻”按运动当地时间输出。
@@ -450,6 +452,8 @@ garmin-coach-mcp 返回的每一个数，都属于下面三类之一，并在返
   - TE 恢复时长分档。
 - 跑力的校准系数希望逐步自动化：用 `.fit` 逐秒数据找出最佳的 10–30 分钟强度段，自动校准，减少手动调参。
 - 改过的参数会写进返回 JSON 的 `provenance`，让大模型和用户都知道“这次用的不是默认值”。
+
+**欢迎帮忙校准**：发现推算值和手表、实际比赛成绩差得多，请[提交校准反馈](https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=calibration.yml)，写明两边的数和手表型号。默认参数会根据这些反馈调整，调整记录同样公开。
 
 ---
 

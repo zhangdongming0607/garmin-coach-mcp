@@ -1,0 +1,49 @@
+name: 数据校准反馈
+description: 推算值和佳明手表 / 实际成绩差得多？告诉我们两边的数，帮我们把参数调准。
+title: "[校准] "
+labels: ["calibration"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢帮忙校准！请**不要**上传原始 `.fit` 文件或任何 API Key；只填数字即可。
+        各指标的算法与参数见 [指标说明](https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/METRICS.md)。
+  - type: dropdown
+    id: metric
+    attributes:
+      label: 哪个指标
+      options:
+        - 跑力 VDOT / VO2max
+        - 成绩预测
+        - 训练配速
+        - 训练负荷（CTL / ATL / TSB / ACWR）
+        - 今日准备度（红黄绿灯 / 分数）
+        - 预计恢复时间
+        - 心率漂移 / 移动配速 / 分段
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: ours
+    attributes:
+      label: 本工具给出的值
+      placeholder: 例如：跑力 45.2（推算）
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: 对照值（手表显示 / 实际比赛成绩 / 其他平台）
+      placeholder: 例如：佳明 VO2max 51.7；或 10K 比赛实际 43:10
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 手表型号与区服
+      placeholder: 例如：Forerunner 970，中国区
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 最大心率设置值、近期训练量、是否有比赛强度的跑步等，越具体越好。

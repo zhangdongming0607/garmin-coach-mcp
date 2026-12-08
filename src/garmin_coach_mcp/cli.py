@@ -5,6 +5,9 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+from pathlib import Path
+import shlex
+import shutil
 import sys
 from typing import Any
 
@@ -16,6 +19,41 @@ from .service import GarminCoachService
 def _print_json(data: Any) -> None:
     json.dump(data, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
+
+
+SERVER_NAME = "garmin-coach"
+
+
+def build_mcp_config(*, region: str, uv_path: str, project_dir: str) -> dict[str, Any]:
+    """Ready-to-paste MCP client config with absolute paths (GUI clients don't inherit the shell PATH)."""
+    args = ["run", "--directory", project_dir, "garmin-coach-mcp"]
+    env = {"GARMIN_REGION": region}
+    launch = shlex.join([uv_path, *args])
+    return {
+        "server_name": SERVER_NAME,
+        "command": uv_path,
+        "args": args,
+        "env": env,
+        "json": {"mcpServers": {SERVER_NAME: {"type": "stdio", "command": uv_path, "args": args, "env": env}}},
+        "cli_commands": {
+            "hermes": f"hermes mcp add {SERVER_NAME.replace('-', '_')} --env GARMIN_REGION={region} -- {launch}",
+            "claude_code": f"claude mcp add {SERVER_NAME} -s user -e GARMIN_REGION={region} -- {launch}",
+            "codex": f"codex mcp add {SERVER_NAME} --env GARMIN_REGION={region} -- {launch}",
+        },
+        "doubao_work_form": {
+            "服务器名称": SERVER_NAME,
+            "传输类型": "STDIO",
+            "命令": uv_path,
+            "参数（每项单独添加）": args,
+            "环境变量": env,
+        },
+        "workbuddy_config_file": "~/.workbuddy/mcp.json",
+    }
+
+
+def _project_dir() -> str:
+    repo = Path(__file__).resolve().parents[2]
+    return str(repo if (repo / "pyproject.toml").is_file() else Path.cwd())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,6 +77,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_key = sub.add_parser("set-key", help="Save Garmin Personal API key securely (chmod 600).")
     p_key.add_argument("api_key", nargs="?", default=None, help="Personal API key (omit to read from hidden prompt/stdin).")
+
+    sub.add_parser(
+        "mcp-config",
+        help="打印本机可直接粘贴的 MCP 客户端配置（uv 与项目目录均为绝对路径），含 Hermes/Claude Code/Codex 命令与豆包工作表单字段。",
+    )
 
     p_status = sub.add_parser("status", help="Check Personal API key & remote connectivity.")
     p_status.add_argument("--offline", action="store_true", help="Only check local key presence without calling Garmin.")
@@ -118,6 +161,12 @@ def main(argv: list[str] | None = None) -> int:
                 "region": cfg.region,
                 "base_url": cfg.base_url,
             }
+        )
+        return 0
+
+    if args.command == "mcp-config":
+        _print_json(
+            build_mcp_config(region=cfg.region, uv_path=shutil.which("uv") or "uv", project_dir=_project_dir())
         )
         return 0
 

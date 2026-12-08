@@ -1,134 +1,120 @@
 # garmin-coach-mcp
 
-让 AI 读懂你的佳明数据：基于佳明官方 **Garmin Personal API**，原生支持**中国区 `garmin.cn`** 与**国际区 `garmin.com`** 的跑步教练 MCP Server + CLI。
+**让 AI 读懂你的佳明跑步数据，并且每个数都说得清来源。**
 
-- **官方接口、不要密码**：只用你在佳明网页生成的 Personal API Key，不走账密/短信验证码登录，不会触发风控。
-- **国区直连**：默认连 `personal.connectapi.garmin.cn`，自动绕开本机海外代理。
-- **AI 一个数都不用算**：停顿剔除、心率漂移、分段配速、训练负荷、跑力等全部由 Python 确定性算好，返回精简 JSON。
-- **只读**：Personal API 本身不能改你的账号，本工具也不能。
+基于佳明官方 **Garmin Personal API** 的跑步教练 MCP，原生支持中国区 `garmin.cn` 与国际区 `garmin.com`。接入 Hermes、Codex、Cursor、豆包工作、WorkBuddy 等 AI 助手后，可以直接问：
 
-> 佳明 Personal API 没有开放手表上的“训练准备度 / 训练状态 / 恢复时间 / 比赛预测”。本工具用公开运动科学公式**推算**同类指标。每个数都标明来源：
->
-> - `garmin`：佳明原样数据；
-> - `computed`：对佳明原始数据的精确计算，比如 `.fit` 停顿剔除、心率漂移；
-> - `derived`：推算值，会和手表不同。
->
-> **每个推算指标用了什么公式、哪些输入、全部参数默认值和参考文献，见 [指标说明 docs/METRICS.md](docs/METRICS.md)。**
-
----
-
-## 快速开始（约 2 分钟）
-
-需要先装好 [uv](https://docs.astral.sh/uv/)（`curl -LsSf https://astral.sh/uv/install.sh | sh`）。
-
-### 1. 下载代码
-
-```bash
-git clone https://github.com/zhangdongming0607/garmin-coach-mcp.git
-cd garmin-coach-mcp
-```
-
-### 2. 生成并保存 Personal API Key（只需一次，最长 1 年有效）
-
-1. 浏览器登录佳明网页，打开 Key 页面，点 **创建**，有效期建议选 1 年，复制 Key：
-   - 中国区：<https://connect.garmin.cn/app/settings/personalApiToken>
-   - 国际区：<https://connect.garmin.com/app/settings/personalApiToken>
-   > 电脑网页如果提示 429（请求过多），换手机浏览器/手机网络打开即可。
-2. 保存并验证：
-
-```bash
-uv run garmin-coach set-key      # 粘贴 Key 回车，保存到 ~/.config/garmin/connect-personal-api-key（仅本人可读）
-uv run garmin-coach status       # 看到 "token_valid": true 即成功
-```
-
-国际区账号：命令加 `--region com`，并在下一步把 `GARMIN_REGION` 改成 `com`。
-
-### 3. 接入你的 AI 客户端
-
-下面的 `/path/to/garmin-coach-mcp` 换成你第 1 步下载的目录（在目录里运行 `pwd` 可以看到）。
-
-**Hermes**
-
-```bash
-hermes mcp add garmin_coach --env GARMIN_REGION=cn -- uv run --directory /path/to/garmin-coach-mcp garmin-coach-mcp
-hermes mcp test garmin_coach     # 显示 “Tools discovered: 8” 即成功
-hermes gateway restart
-```
-
-**Claude Code**
-
-```bash
-claude mcp add garmin-coach -e GARMIN_REGION=cn -- uv run --directory /path/to/garmin-coach-mcp garmin-coach-mcp
-```
-
-**Claude Desktop / Cursor / Workbuddy / 其他支持本地（stdio）MCP 的客户端**，在 MCP 配置里加：
-
-```json
-{
-  "mcpServers": {
-    "garmin-coach": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/garmin-coach-mcp", "garmin-coach-mcp"],
-      "env": { "GARMIN_REGION": "cn" }
-    }
-  }
-}
-```
-
-### 4. 开始使用
-
-对 AI 说：
-
-- “看看我最近 7 天的跑步记录”
-- “分析我最近一次跑步，最后 2 公里掉速了吗？”
+- “分析我最近一次跑步，最后 2 公里掉速了吗？心率漂移多少？”
 - “我今天适合跑步吗？多久能完全恢复？”
-- “我最近训练负荷怎么样，有没有过度训练？”
+- “最近训练负荷怎么样，有没有练过量？”
 - “按我现在的跑力，半马能跑多少？轻松跑配速该多少？”
 
-### 让你的 AI 帮你装（可选）
-
-如果你的 AI 助手能执行终端命令（Hermes、Claude Code、Cursor 等），可以直接把下面这段发给它：
-
-> 请按照 `/path/to/garmin-coach-mcp/README.md` 的“快速开始”帮我安装 garmin-coach-mcp：先确认已安装 uv；需要 API Key 时，告诉我打开哪个链接创建，等我把 Key 发给你后用 `uv run garmin-coach set-key` 保存，再用 `uv run garmin-coach status` 验证；最后把 MCP 接入到你自己（当前客户端）并测试能否列出 8 个工具。
-
-> Key 只保存在你电脑本地。用完或不放心时，在佳明 Key 页面删除它即可立即失效，再生成一个新的。
+🌐 项目主页：<https://zhangdongming0607.github.io/garmin-coach-mcp/>
 
 ---
 
-## 8 个 MCP 工具
+## 愿景：开源、透明、可校准的跑步数据
+
+佳明手表上的训练准备度、训练状态、恢复时间、比赛预测，用的是不公开的算法，官方 API 也不开放这些数。我们想做两件事：
+
+1. **把数据对齐**：佳明 API 不给、但跑者需要的指标，用公开的运动科学方法补齐，并尽量和手表对齐；高驰等其他平台有、佳明没有的有用指标，也会逐步补上。
+2. **完全透明**：每个数都标明是佳明原样给的，还是我们算的；算的话，公式、参数、文献全部公开，谁都能复算。
+
+**欢迎反馈与校准**：如果你发现某个推算值和手表差得多，请[提交校准反馈](https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=calibration.yml)，写上手表的值和我们的值。数据越多，参数调得越准。
+
+---
+
+<a id="install"></a>
+## 安装：交给你的 AI 助手
+
+不用自己敲命令。把下面这段话原样发给你的 AI 助手（需要它能执行终端命令，比如 Hermes、Codex、Cursor、Claude Code、WorkBuddy、豆包工作的“本地电脑”模式）：
+
+```text
+请帮我安装 garmin-coach-mcp（读取佳明跑步数据的 MCP 服务）。
+完整安装说明在 https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/INSTALL.md
+请先读完“给 AI 助手的执行清单”，再一步步执行：下载代码、装好依赖、把它接入你自己（当前这个客户端）。
+遇到需要我亲自操作的步骤（比如生成佳明 API Key、在界面上点“信任”），请停下来告诉我具体怎么做。
+最后调用 garmin_auth_status 确认连通，并告诉我可以问哪些问题。
+```
+
+想自己动手，或 AI 卡住了，看 [详细安装步骤](docs/INSTALL.md)。
+
+### 需要你亲自做的事
+
+AI 能做大部分步骤，下面这几件只能你自己来：
+
+| 什么时候 | 做什么 | 大约耗时 |
+|---|---|---|
+| 安装时 | 登录佳明网页，**生成 Personal API Key**（[中国区](https://connect.garmin.cn/app/settings/personalApiToken) / [国际区](https://connect.garmin.com/app/settings/personalApiToken)）。电脑网页报 429 就用手机打开 | 1 分钟 |
+| 安装时 | **保存 Key**：推荐在终端自己运行 AI 给你的 `set-key` 命令并粘贴，Key 不经过 AI；也可以直接发给 AI 代存 | 30 秒 |
+| 安装时（部分客户端） | 在界面上点一下：豆包工作要填“自定义连接器”表单，WorkBuddy 要点“信任”，Claude 桌面版要重启 | 1 分钟 |
+| 每年一次 | Key 最长 1 年有效，到期后重新生成并保存 | 1 分钟 |
+
+Key 只保存在你自己电脑上（`~/.config/garmin/`，仅本人可读）。不用了就在佳明网页删掉 Key，立即失效。本工具**只读**，不能修改你的佳明账号。
+
+<a id="clients"></a>
+## 支持的 AI 客户端
+
+任何支持**本地（stdio）MCP** 的客户端都能用。下面是实测情况（2026-12-08，Mac）：
+
+| 客户端 | 状态 | 说明 |
+|---|---|---|
+| Hermes（含微信） | ✅ 已实测 | 真实问答正常；`hermes mcp test` 识别 8 个工具 |
+| Codex CLI 0.172 | ✅ 已实测 | 真实问答正常，正确区分“推算跑力”和“佳明 VO2max” |
+| Cursor（cursor-agent 2026.12.04） | ✅ 已实测 | 同上；Cursor 编辑器与命令行共用同一份 MCP 配置 |
+| 豆包工作（豆包电脑版） | 🕒 待测 | 官方支持“自定义连接器 → STDIO”；本机未安装，需要登录账号后实测 |
+| WorkBuddy | 🕒 待测 | 官方支持 `~/.workbuddy/mcp.json` 本地 MCP；本机未安装，需要登录账号后实测 |
+| Claude Code | ⚠️ 未完成 | 配置命令已给出；本机 Claude Code 账号余额不足，未能跑通问答 |
+| Gemini CLI | ⚠️ 未完成 | 本机 Gemini CLI 已停止支持个人账号，无法实测 |
+| Claude 桌面版、Trae 等 | 未测 | 支持本地 MCP，按通用 JSON 配置即可 |
+
+你用某个客户端跑通了（或没跑通），欢迎[告诉我们](https://github.com/zhangdongming0607/garmin-coach-mcp/issues/new?template=client.yml)，我们会更新这张表。
+
+---
+
+## 数据是怎么来的
+
+每个工具的返回都带 `data_sources`，标明**每个字段**属于哪一类，并明确要求 AI 引用推算值时注明“推算”、不能说成手表数据：
+
+| 标注 | 含义 | 例子 |
+|---|---|---|
+| `garmin` 佳明原样 | 官方 API 原样返回，只做单位换算 | 睡眠、HRV、静息心率、身体电量、佳明 VO2max、训练效果 TE |
+| `computed` 精确计算 | 对佳明原始数据（含 `.fit` 逐秒记录）的确定性计算，可复核，不是估算 | 剔除等红灯后的移动配速、有氧解耦率、每公里分段、HRV 基线 |
+| `derived` 推算 | 佳明 API 没开放的指标，用公开方法推算，**和手表数值会不同** | 训练负荷、跑力、成绩预测、准备度、恢复时间 |
+
+主要算法一览（完整公式、全部参数默认值和文献见 **[指标说明](docs/METRICS.md)**）：
+
+| 指标 | 标注 | 怎么算 | 依据 |
+|---|---|---|---|
+| 移动配速 / 停顿时长 | computed | `.fit` 逐秒数据中速度 < 0.8 m/s 或采样中断 > 15 秒记为停顿 | — |
+| 有氧解耦率（心率漂移） | computed | 前后半程“速度 ÷ 心率”的下降比例，< 5% 为有氧达标 | Friel / TrainingPeaks |
+| 训练负荷 CTL / ATL / TSB | derived | 每次活动按心率算 TRIMP，再做 42 天 / 7 天指数平均 | Banister 1991；Coggan PMC |
+| 急慢性负荷比 ACWR | derived | 近 7 天负荷 ÷ 近 28 天周均负荷，> 1.5 为高风险 | Gabbett 2016 |
+| 跑力 VDOT | derived | 按配速和心率估算耗氧，用比赛强度的跑步做个人校准 | Daniels–Gilbert；Swain 1994 |
+| 成绩预测 / 训练配速 | derived | 由跑力反解 Daniels 方程 | Daniels |
+| 今日准备度（红黄绿灯） | derived | 睡眠、HRV、静息心率、身体电量、负荷逐项加减分，阈值全部公开 | 教练经验阈值 |
+| 预计恢复时间 | derived | 取“最近训练 TE 分档”“负荷回落”“红灯兜底”三者最大值 | 教练经验 + PMC 模型 |
+
+所有计算由 Python 纯函数完成并有单元测试，**大模型一个数都不算**。
+
+## 8 个工具
 
 | 工具 | 能回答什么 |
 |---|---|
 | `garmin_auth_status` | Key 是否配置、区服、能否连通 |
-| `list_recent_runs` | 近期活动列表，可按运动类型、距离、时长、配速区间、名称筛选（最多回溯 365 天） |
-| `analyze_run` | 单次跑步深度复盘：移动/停顿时长、心率漂移（有氧解耦率）、每公里分段、手表分圈、心率区间、跑姿；支持“第 5–8 km”“最后 2 km”“最后 20 分钟”等自定义区间 |
-| `check_running_readiness` | 今天能不能练：睡眠、HRV 与基线、静息心率、身体电量、训练负荷 → 红/黄/绿灯 + 预计完全恢复时间（推算） |
-| `get_recovery_trends` | 3–90 天睡眠、HRV、静息心率、压力、身体电量、跑量对照表（记录了生理周期则附带周期阶段） |
-| `get_training_load` | 训练负荷（推算）：体能 CTL / 疲劳 ATL / 状态 TSB、急慢性负荷比 ACWR、每周跑量、强度分布 |
-| `get_running_fitness` | 跑力 VDOT、5K–全马成绩预测、训练配速（推算）+ 佳明官方 VO2max、心率区间 |
+| `list_recent_runs` | 近期活动列表，可按运动类型、距离、时长、配速、名称筛选（最多回溯 365 天） |
+| `analyze_run` | 单次跑步复盘：移动/停顿时长、心率漂移、每公里分段、手表分圈、心率区间、跑姿，支持“最后 2 km”等自定义区间 |
+| `check_running_readiness` | 今天能不能练：红/黄/绿灯 + 预计完全恢复时间 |
+| `get_recovery_trends` | 多日睡眠、HRV、静息心率、压力、身体电量、跑量对照（含生理周期阶段） |
+| `get_training_load` | 训练负荷、ACWR、每周跑量、强度分布 |
+| `get_running_fitness` | 跑力、5K–全马成绩预测、训练配速，以及佳明官方 VO2max |
 | `analyze_fit_file` | 离线分析本地 `.fit` / `.zip`（不需要 Key） |
 
-## CLI 速查
+## 更多
 
-```bash
-uv run garmin-coach status                          # 鉴权与连通
-uv run garmin-coach runs --days 90 --min-km 10 --faster-than 5:30
-uv run garmin-coach analyze --last-km 2             # 最近一次跑步 + 最后 2 公里
-uv run garmin-coach readiness                       # 今天适不适合跑 + 恢复时间
-uv run garmin-coach load                            # 训练负荷
-uv run garmin-coach fitness                         # 跑力与成绩预测
-uv run garmin-coach trends --days 28                # 恢复趋势
-uv run garmin-coach fit ./activity.zip              # 离线分析
-```
-
-## 环境变量
-
-| 变量 | 说明 |
-|---|---|
-| `GARMIN_REGION` | `cn`（默认）或 `com` |
-| `GARMIN_PERSONAL_API_KEY` | 直接用环境变量提供 Key（不想存文件时） |
-| `GARMIN_TIMEZONE` | 运动员所在时区（IANA 名，如 `Asia/Shanghai`），决定“今天”是哪天；国区默认 `Asia/Shanghai` |
-| `GARMIN_USE_ENV_PROXY` | 设为 `1` 时使用系统代理（国区默认直连） |
+- [详细安装步骤](docs/INSTALL.md)：各客户端的具体配置、验证方法、常见问题
+- [指标说明](docs/METRICS.md)：每个指标的公式、参数、文献、和手表的已知差异、路线图
+- 环境变量：`GARMIN_REGION`（`cn` / `com`）、`GARMIN_PERSONAL_API_KEY`、`GARMIN_TIMEZONE`、`GARMIN_USE_ENV_PROXY`
 
 ## 开发
 
@@ -136,4 +122,8 @@ uv run garmin-coach fit ./activity.zip              # 离线分析
 uv run pytest -q
 ```
 
-所有算法参数都是 `domain/` 下的具名常量。`tests/test_metrics_doc.py` 会逐行比对 [docs/METRICS.md](docs/METRICS.md) 的参数表与代码常量：改了参数却没改文档，或者新增参数没写进文档，测试都会失败。
+- 算法参数都是 `domain/` 下的具名常量。`tests/test_metrics_doc.py` 逐行比对 [指标说明](docs/METRICS.md) 的参数表与代码，文档和代码对不上测试就会失败。
+- `tests/test_data_sources.py` 检查每个工具返回的每个字段都有来源标注。
+- `tests/test_install.py` 用 `garmin-coach mcp-config` 生成的配置实际启动服务，确认 8 个工具都在。
+
+本项目与佳明（Garmin）公司无关联，仅调用佳明公开的 Personal API。[MIT License](LICENSE)。

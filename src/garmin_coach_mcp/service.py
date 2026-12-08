@@ -21,8 +21,8 @@ from .domain.cycle import summarize_menstrual_cycle
 from .domain.recovery_time import estimate_recovery_time
 from .domain.formatting import safe_round
 from .domain.fitness import estimate_running_fitness
-from .domain.physiology import resolve_physiology
-from .domain.provenance import garmin_source
+from .domain.physiology import ANCHOR_SOURCE_TIER, resolve_physiology
+from .domain.provenance import SOURCE_TIERS, data_sources, derived_source, garmin_source
 from .domain.training_load import (
     TRIMP_PROVENANCE,
     build_daily_load_series,
@@ -31,6 +31,7 @@ from .domain.training_load import (
     weekly_summaries,
 )
 from .domain.readiness import (
+    ACTIVITY_COMPUTED_FIELDS,
     evaluate_readiness,
     extract_daily_rhr_and_stress,
     extract_hrv_list,
@@ -87,6 +88,60 @@ def _extract_vo2max_series(vo2_raw: Any) -> list[dict[str, Any]]:
                         break
     series.sort(key=lambda r: str(r.get("date") or ""))
     return series
+
+
+def _merge_sources(*parts: dict[str, list[str]]) -> dict[str, Any]:
+    merged: dict[str, list[str]] = {t: [] for t in SOURCE_TIERS}
+    for part in parts:
+        for tier in SOURCE_TIERS:
+            merged[tier] += part.get(tier, [])
+    return data_sources(**merged)
+
+
+def _activity_sources(prefix: str) -> dict[str, list[str]]:
+    return {"garmin": [prefix], "computed": [f"{prefix}.{f}" for f in ACTIVITY_COMPUTED_FIELDS]}
+
+
+def _physiology_sources(prefix: str, physio: dict[str, Any]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {t: [] for t in SOURCE_TIERS}
+    for field, source_key in (
+        ("max_hr_bpm", "max_hr_source"),
+        ("resting_hr_bpm", "rest_hr_source"),
+        ("sex_for_trimp", "sex_source"),
+    ):
+        out[ANCHOR_SOURCE_TIER.get(physio[source_key], "derived")].append(prefix + field)
+    return out
+
+
+FIT_SOURCES = {"computed": ["fit_stream_analysis"], "garmin": ["fit_stream_analysis.laps"]}
+READINESS_SOURCES = {
+    "derived": [
+        "signal",
+        "recovery_level",
+        "readiness_score",
+        "recommended_intensity_cap",
+        "headline",
+        "risk_flags",
+        "positive_signals",
+        "metrics_snapshot.training_load",
+        "recovery_time",
+    ],
+    "garmin": [
+        "metrics_snapshot.sleep",
+        "metrics_snapshot.hrv_today",
+        "metrics_snapshot.resting_hr_today_bpm",
+        "metrics_snapshot.body_battery_peak",
+        "metrics_snapshot.body_battery_latest",
+    ],
+    "computed": [
+        "metrics_snapshot.hrv_baseline_mean_ms",
+        "metrics_snapshot.resting_hr_baseline_bpm",
+        "metrics_snapshot.resting_hr_delta_bpm",
+        "metrics_snapshot.recent_7d_run_count",
+        "metrics_snapshot.recent_7d_distance_km",
+        "metrics_snapshot.recent_7d_moving_minutes",
+    ],
+}
 
 
 class GarminCoachService:
@@ -172,6 +227,7 @@ class GarminCoachService:
             "resting_hr_bpm": round(physio["rest_hr"], 1),
             "resting_hr_source": physio["rest_hr_source"],
             "sex_for_trimp": physio["sex"],
+            "sex_source": physio["sex_source"],
         }
 
     # ------------------------------------------------------------------ use cases
@@ -191,13 +247,28 @@ class GarminCoachService:
 
         # Keep the series compact: weekly table + last 14 days of daily PMC values.
         series = metrics.pop("series", []) if metrics.get("available") else []
+        intensity = intensity_distribution(window_acts, zone_floors=ctx["physiology"]["zone_floors"])
+        intensity_tier = (intensity.get("provenance") or {}).get("source", "derived")
         return {
             "as_of": end_d.isoformat(),
             "window": {"start_date": window_start, "end_date": end_d.isoformat(), "days": days},
+            "data_sources": _merge_sources(
+                {
+                    "derived": ["load_model", "last_14_days", "weekly[].trimp"],
+                    "computed": [
+                        "weekly",
+                        "garmin_activity_training_load.sessions_with_value",
+                        "garmin_activity_training_load.total_in_window",
+                    ],
+                    "garmin": ["garmin_activity_training_load"],
+                },
+                {intensity_tier: ["intensity_distribution"]},
+                _physiology_sources("physiology_used.", ctx["physiology"]),
+            ),
             "load_model": metrics,
             "weekly": weekly_summaries(daily, weeks=max(1, min(12, (days + 6) // 7))),
             "last_14_days": series[-14:],
-            "intensity_distribution": intensity_distribution(window_acts, zone_floors=ctx["physiology"]["zone_floors"]),
+            "intensity_distribution": intensity,
             "garmin_activity_training_load": {
                 "sessions_with_value": garmin_sessions,
                 "total_in_window": garmin_load_total if garmin_sessions else None,
@@ -234,9 +305,18 @@ class GarminCoachService:
             }
 
         fitness = estimate_running_fitness(ctx["activities"], max_hr=physio["max_hr"], as_of=end_d)
-        zone_entry = ctx["zones_raw"]
+        zones_tier = ANCHOR_SOURCE_TIER[physio["zones_source"]]
         return {
             "as_of": end_d.isoformat(),
+            "data_sources": _merge_sources(
+                {
+                    "derived": ["running_fitness"],
+                    "garmin": ["garmin_vo2max", "heart_rate.lactate_threshold_hr_bpm", "heart_rate.zone_method"],
+                    "computed": ["garmin_vo2max.change_90d"],
+                },
+                {zones_tier: ["heart_rate.zones"]},
+                _physiology_sources("heart_rate.", physio),
+            ),
             "running_fitness": fitness,
             "garmin_vo2max": garmin_vo2,
             "heart_rate": {
@@ -247,7 +327,11 @@ class GarminCoachService:
                     {"zone": z.zone, "name": z.name, "low_bpm": z.low_bpm, "high_bpm": z.high_bpm if z.zone < 5 else None}
                     for z in physio["zones"]
                 ],
-                "provenance": garmin_source("heartRateZones/v2") if zone_entry else {"source": "default"},
+                "provenance": (
+                    garmin_source("heartRateZones/v2")
+                    if zones_tier == "garmin"
+                    else derived_source("未读到佳明心率区间设置，按最大心率百分比划分", doc_anchor="fit-analysis")
+                ),
             },
             "region": self.gateway.config.region,
         }
@@ -294,6 +378,10 @@ class GarminCoachService:
         return {
             "window": {"start_date": start_d.isoformat(), "end_date": end_d.isoformat(), "days": days},
             "filters": applied,
+            "data_sources": _merge_sources(
+                {"computed": ["total_distance_km", "total_moving_minutes"]},
+                _activity_sources("activities[]"),
+            ),
             "matched_count": len(matches),
             "count": len(selected),
             "total_distance_km": total_km,
@@ -340,6 +428,7 @@ class GarminCoachService:
 
         result: dict[str, Any] = {
             "found": True,
+            "data_sources": _merge_sources(_activity_sources("summary"), FIT_SOURCES),
             "summary": summary,
         }
         if fit_zip:
@@ -424,6 +513,7 @@ class GarminCoachService:
                 atl_end_of_day=(load_metrics or {}).get("fatigue_atl"),
                 readiness_signal=verdict.get("signal"),
             )
+        verdict["data_sources"] = _merge_sources(READINESS_SOURCES)
         return verdict
 
     def get_recovery_trends(
@@ -507,6 +597,12 @@ class GarminCoachService:
 
         out: dict[str, Any] = {
             "window": {"start_date": start_d.isoformat(), "end_date": end_d.isoformat(), "days": days},
+            "data_sources": _merge_sources(
+                {
+                    "garmin": ["daily[]", "menstrual_cycle"],
+                    "computed": ["total_run_km", "run_sessions", "daily[].run_km"],
+                }
+            ),
             "total_run_km": round(sum(float(a.get("distance_km") or 0.0) for a in runs), 2),
             "run_sessions": len(runs),
             "daily": list(by_date.values()),
@@ -526,5 +622,6 @@ class GarminCoachService:
         zones = default_hr_zones(max_hr) if (max_hr and max_hr >= 120) else None
         return {
             "file_path": file_path,
+            "data_sources": _merge_sources(FIT_SOURCES),
             "fit_stream_analysis": parse_fit_stream(fit_bytes, hr_zones=zones, segment=segment),
         }

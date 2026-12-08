@@ -73,6 +73,10 @@ RUNNING_TYPE_KEYS = {
 }
 
 
+# Fields of `normalize_activity_summary` that are our arithmetic rather than Garmin values.
+ACTIVITY_COMPUTED_FIELDS = ("is_running", "paused_seconds", "elapsed_pace")
+
+
 def normalize_activity_summary(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalize an item from Garmin `search_activities` or `get_activity`."""
     summary = raw.get("summaryDTO") if isinstance(raw.get("summaryDTO"), dict) else raw

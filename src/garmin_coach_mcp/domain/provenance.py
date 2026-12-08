@@ -14,6 +14,36 @@ METRICS_DOC = "docs/METRICS.md"
 DERIVED_DISCLAIMER = "非佳明官方数值：由 garmin-coach-mcp 基于公开运动科学公式确定性推算，仅供参考。"
 
 
+SOURCE_TIERS = ("garmin", "computed", "derived")
+DATA_SOURCES_RULE = (
+    "按字段路径标注来源，路径越具体越优先（a[] 表示列表中每一项）。"
+    "garmin=佳明原样数据；computed=对佳明原始数据的精确计算（可复核，不是估算）；"
+    "derived=本工具推算的佳明未开放指标（与佳明手表数值不同，向用户引用时必须注明“推算”，"
+    "不得说成佳明/手表给出的数）。公式与参数见 " + METRICS_DOC
+)
+
+
+def data_sources(
+    *,
+    garmin: list[str] | tuple[str, ...] = (),
+    computed: list[str] | tuple[str, ...] = (),
+    derived: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Field-path → source map attached to every tool response so agents never mix tiers."""
+    return {"rule": DATA_SOURCES_RULE, "garmin": list(garmin), "computed": list(computed), "derived": list(derived)}
+
+
+def source_of(path: str, sources: dict[str, Any]) -> str | None:
+    """Resolve a field path (e.g. `activities[].paused_seconds`) to its tier via the longest declared prefix."""
+    best: tuple[int, str] | None = None
+    for tier in SOURCE_TIERS:
+        for declared in sources.get(tier, []):
+            if path == declared or path.startswith(declared + ".") or path.startswith(declared + "[]"):
+                if best is None or len(declared) > best[0]:
+                    best = (len(declared), tier)
+    return best[1] if best else None
+
+
 def _doc_ref(anchor: str | None) -> str:
     return f"{METRICS_DOC}#{anchor}" if anchor else METRICS_DOC
 

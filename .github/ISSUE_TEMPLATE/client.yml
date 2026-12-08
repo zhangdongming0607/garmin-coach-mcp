@@ -1,0 +1,32 @@
+name: 客户端接入反馈
+description: 在某个 AI 客户端里跑通了或没跑通？告诉我们，帮忙更新“支持的客户端”列表。
+title: "[客户端] "
+labels: ["client"]
+body:
+  - type: input
+    id: client
+    attributes:
+      label: 客户端与版本
+      placeholder: 例如：豆包工作 Mac 版 3.2.0 / WorkBuddy 5.12.0
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 结果
+      options:
+        - 跑通了：能看到 8 个工具并正常问答
+        - 能连上，但问答有问题
+        - 连不上
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: 例如：macOS 27 / Windows 11
+  - type: textarea
+    id: details
+    attributes:
+      label: 怎么配的、遇到了什么
+      description: 请不要贴 API Key。报错信息可以截图或复制文字。
