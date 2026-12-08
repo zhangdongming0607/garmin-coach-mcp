@@ -65,9 +65,9 @@ export const CLIENTS_TESTED_ON = "2026-12-08，Mac"
 export const CLIENTS: { name: string; status: ClientStatus; note: string }[] = [
   { name: "Hermes（含微信）", status: "tested", note: "真实问答正常，识别 8 个工具" },
   { name: "Codex CLI 0.172", status: "tested", note: "真实问答正常，正确区分“推算跑力”和“佳明 VO2max”" },
-  { name: "Cursor", status: "tested", note: "命令行 cursor-agent 实测；编辑器共用同一份配置" },
-  { name: "豆包工作（豆包电脑版）", status: "pending", note: "官方支持“自定义连接器 → STDIO”，待登录账号后实测" },
-  { name: "WorkBuddy", status: "pending", note: "官方支持本地 MCP（~/.workbuddy/mcp.json），待登录账号后实测" },
+  { name: "Cursor（cursor-agent 2026.12.04）", status: "tested", note: "命令行实测通过；编辑器共用同一份配置" },
+  { name: "WorkBuddy 5.12.3", status: "tested", note: "AI 能全程自行安装并写入 ~/.workbuddy/mcp.json，完全重启后识别 8 个工具，真实问答正确区分来源" },
+  { name: "豆包工作（豆包电脑版 2.38.20）", status: "tested", note: "AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”手动填表；本地电脑模式下真实问答正确区分来源" },
   { name: "Claude Code", status: "blocked", note: "配置命令已给出，本机账号余额不足，未跑通问答" },
   { name: "Gemini CLI", status: "blocked", note: "已停止支持个人账号，无法实测" },
   { name: "Claude 桌面版、Trae 等", status: "untested", note: "支持本地 MCP，按通用 JSON 配置即可" },
@@ -76,7 +76,7 @@ export const CLIENTS: { name: string; status: ClientStatus; note: string }[] = [
 export const HUMAN_STEPS: { title: string; time: string; text: string }[] = [
   { title: "生成佳明 API Key", time: "1 分钟", text: "登录佳明网页点“创建”，有效期选 1 年。电脑网页报 429 就用手机打开。" },
   { title: "保存 Key", time: "30 秒", text: "推荐在终端自己运行 AI 给你的 set-key 命令并粘贴，Key 不经过 AI；也可以发给 AI 代存。" },
-  { title: "部分客户端点一下", time: "1 分钟", text: "豆包工作填“自定义连接器”表单，WorkBuddy 点“信任”，Claude 桌面版重启。" },
+  { title: "部分客户端操作一下", time: "1 分钟", text: "豆包工作手动填“新建自定义连接器”表单，WorkBuddy 完全重启（如提示则点“信任”），Claude 桌面版重启。" },
   { title: "每年续一次", time: "每年", text: "Key 最长 1 年有效，到期后重新生成并保存。" },
 ]
 
