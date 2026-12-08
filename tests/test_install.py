@@ -72,10 +72,11 @@ def _readme_prompt() -> str:
     return re.search(r'<a id="install"></a>.*?```text\n(.*?)```', readme, re.S).group(1).strip()
 
 
+SITE_SRC = ROOT / "site" / "src"
+
+
 def test_site_and_readme_share_the_same_install_prompt() -> None:
-    site = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
-    block = re.search(r'<div[^>]*\bid="prompt"[^>]*>(.*?)</div>', site, re.S).group(1)
-    assert re.sub(r"<button.*?</button>", "", block, flags=re.S).strip() == _readme_prompt()
+    assert (SITE_SRC / "install-prompt.txt").read_text(encoding="utf-8").strip() == _readme_prompt()
 
 
 def test_install_prompt_points_at_existing_agent_checklist() -> None:
@@ -87,16 +88,24 @@ def test_install_prompt_points_at_existing_agent_checklist() -> None:
 def test_anchors_used_by_docs_and_site_exist() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     install = (ROOT / "docs" / "INSTALL.md").read_text(encoding="utf-8")
-    site = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    app = (SITE_SRC / "App.tsx").read_text(encoding="utf-8")
     for anchor in re.findall(r"README\.md#([\w-]+)", install):
         assert f'<a id="{anchor}"></a>' in readme, anchor
     for anchor in re.findall(r"\]\(#([\w-]+)\)", install):
         assert f'<a id="{anchor}"></a>' in install, anchor
-    for anchor in re.findall(r'href="#([\w-]+)"', site):
-        assert f'id="{anchor}"' in site, anchor
+    for anchor in re.findall(r'"#([\w-]+)"', app):
+        assert f'id="{anchor}"' in app, anchor
+
+
+def test_site_links_point_at_existing_repo_files() -> None:
+    content = (SITE_SRC / "content.ts").read_text(encoding="utf-8") + (SITE_SRC / "App.tsx").read_text(encoding="utf-8")
+    for path in re.findall(r"/blob/main/([\w./-]+)", content):
+        assert (ROOT / path).exists(), path
 
 
 def test_issue_templates_linked_from_docs_exist() -> None:
-    texts = [(ROOT / p).read_text(encoding="utf-8") for p in ("README.md", "docs/METRICS.md", "docs/index.html")]
-    for name in set(re.findall(r"issues/new\?template=([\w.-]+)", "".join(texts))):
+    texts = [(ROOT / p).read_text(encoding="utf-8") for p in ("README.md", "docs/METRICS.md", "site/src/content.ts")]
+    names = set(re.findall(r"issues/new\?template=([\w.-]+)", "".join(texts)))
+    assert {"calibration.yml", "client.yml"} <= names
+    for name in names:
         assert (ROOT / ".github" / "ISSUE_TEMPLATE" / name).exists(), name

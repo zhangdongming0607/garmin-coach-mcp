@@ -86,7 +86,7 @@
 ### 逐字段来源标注 + 面向人的安装与主页（2026-12-08，201 passed）
 - 每个工具返回都带 `data_sources`（`domain/provenance.data_sources`）：按字段路径分 `garmin` / `computed` / `derived`，最具体路径优先，附给 AI 的规则（推算值必须注明“推算”）；server instructions 与 7 个数据工具描述同步提示。`tests/test_data_sources.py` 用假客户端跑遍全部用例，断言每个字段都有标注、声明的路径都存在。
 - `garmin-coach mcp-config`：输出 uv / 项目目录绝对路径、通用 JSON、Hermes / Claude Code / Codex 添加命令、豆包工作表单字段；`tests/test_install.py` 用生成的配置真实拉起 stdio 服务并列出 8 个工具，另校验 README / 主页安装提示词一致、文档链接与锚点有效。
-- README 重写为面向人：愿景、“交给 AI 安装”提示词、需要人亲手做的事、客户端实测矩阵、算法摘要；详细步骤在 `docs/INSTALL.md`（含给 AI 的执行清单），主页 `docs/index.html`（GitHub Pages，`/docs`），校准 / 客户端反馈 issue 模板，MIT License。
+- README 重写为面向人：愿景、“交给 AI 安装”提示词、需要人亲手做的事、客户端实测矩阵、算法摘要；详细步骤在 `docs/INSTALL.md`（含给 AI 的执行清单），主页源码在 `site/`（Vite + React + Tailwind v4 + shadcn/ui radix-vega，内容数据集中在 `site/src/content.ts`，安装提示词在 `site/src/install-prompt.txt`），`.github/workflows/pages.yml` 构建后发布到 GitHub Pages，校准 / 客户端反馈 issue 模板，MIT License。
 - 客户端实测（2026-12-08，Mac）：Hermes（用户实测）、Codex CLI 0.172、cursor-agent 2026.12.04、**WorkBuddy 5.12.3**、**豆包工作（豆包电脑版 2.38.20）** ✅；Claude Code（账号余额不足）、Gemini CLI（个人账号停用）未完成。
   - **WorkBuddy 5.12.3 实测结论**：直接发送 README 安装提示词，AI 自行完成 clone 到 `~/garmin-coach-mcp`、装依赖、写入 `~/.workbuddy/mcp.json`；完全重启后 `~/.workbuddy/mcp-tool-list.json` 识别全部 8 个工具，真实问答正确输出近 7 天 1 次 / 10.01 km，明确区分推算跑力 VDOT 45.2（`derived`）与佳明官方 VO2max 51.7（`garmin`）。
   - **豆包工作（豆包电脑版 2.38.20）实测结论**：本地电脑模式下 AI 能读 `INSTALL.md`、准备环境并给出表单字段，但不支持纯文本配置或 JSON 导入，必须在“新建自定义连接器”界面手动逐条填表（且命令和 `--directory` 路径必须填绝对路径）；保存后真实问答全部通过，准确区分 `佳明原样`（VO2max 51.7、心率参数）/ `精确计算`（VO2max 近 90 天 +0.5、静息心率 66.5）/ `推算`（VDOT 45.2、成绩预测与训练配速）。

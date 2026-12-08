@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/garmin-coach-mcp/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>garmin-coach-mcp · 开源透明的佳明跑步数据 AI 教练</title>
+    <meta name="description" content="基于佳明官方 Personal API 的跑步教练 MCP：补齐佳明未开放的高阶指标，每个数都标明来源，算法与参数全部公开。" />
+    <meta property="og:title" content="garmin-coach-mcp · 每个数都说得清来源的佳明跑步 AI 教练" />
+    <meta property="og:description" content="补齐佳明 API 未开放的训练负荷、跑力、准备度、恢复时间。算法开源，欢迎校准。" />
+    <script>
+      try {
+        const t = localStorage.getItem("theme")
+        if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark")
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

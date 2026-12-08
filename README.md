@@ -125,5 +125,6 @@ uv run pytest -q
 - 算法参数都是 `domain/` 下的具名常量。`tests/test_metrics_doc.py` 逐行比对 [指标说明](docs/METRICS.md) 的参数表与代码，文档和代码对不上测试就会失败。
 - `tests/test_data_sources.py` 检查每个工具返回的每个字段都有来源标注。
 - `tests/test_install.py` 用 `garmin-coach mcp-config` 生成的配置实际启动服务，确认 8 个工具都在。
+- 项目主页源码在 `site/`（Vite + React + shadcn/ui）。文案和客户端实测表在 `site/src/content.ts`，安装提示词在 `site/src/install-prompt.txt`（测试保证和本 README 一字不差）。本地预览：`cd site && pnpm install && pnpm dev`；推送到 main 后由 GitHub Actions 自动发布。
 
 本项目与佳明（Garmin）公司无关联，仅调用佳明公开的 Personal API。[MIT License](LICENSE)。

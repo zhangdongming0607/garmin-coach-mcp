@@ -1,0 +1,5 @@
+请帮我安装 garmin-coach-mcp（读取佳明跑步数据的 MCP 服务）。
+完整安装说明在 https://github.com/zhangdongming0607/garmin-coach-mcp/blob/main/docs/INSTALL.md
+请先读完“给 AI 助手的执行清单”，再一步步执行：下载代码、装好依赖、把它接入你自己（当前这个客户端）。
+遇到需要我亲自操作的步骤（比如生成佳明 API Key、在界面上点“信任”），请停下来告诉我具体怎么做。
+最后调用 garmin_auth_status 确认连通，并告诉我可以问哪些问题。
