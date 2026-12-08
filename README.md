@@ -24,7 +24,7 @@
 ### 1. 下载代码
 
 ```bash
-git clone <本仓库地址> garmin-coach-mcp
+git clone https://github.com/zhangdongming0607/garmin-coach-mcp.git
 cd garmin-coach-mcp
 ```
 
