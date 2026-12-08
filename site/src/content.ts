@@ -1,4 +1,6 @@
 export const REPO = "https://github.com/zhangdongming0607/garmin-coach-mcp"
+export const STARGAZERS = `${REPO}/stargazers`
+
 export const DOCS = {
   install: `${REPO}/blob/main/docs/INSTALL.md`,
   metrics: `${REPO}/blob/main/docs/METRICS.md`,
@@ -15,21 +17,21 @@ export const TIERS: Record<Tier, { label: string; dot: string; title: string; te
     dot: "bg-sky-500",
     title: "佳明原样",
     text: "官方 API 原样返回，只做单位换算。",
-    examples: ["睡眠", "HRV", "静息心率", "身体电量", "佳明 VO2max", "训练效果 TE"],
+    examples: ["活动摘要", "训练效果 TE", "单次训练负荷", "VO2max", "心率区间与设置", "手表分圈", "睡眠", "夜间 HRV", "静息心率", "压力", "身体电量", "血氧", "呼吸", "生理周期"],
   },
   computed: {
     label: "computed",
     dot: "bg-emerald-500",
     title: "精确计算",
     text: "对佳明原始数据（含 .fit 逐秒记录）的确定性计算，可复核，不是估算。",
-    examples: ["移动配速", "停顿剔除", "心率漂移", "每公里分段", "HRV 基线"],
+    examples: ["移动配速", "停顿时长", "心率漂移", "每公里分段", "掉速", "自定义区间", "心率区间分布", "HRV / 静息心率基线偏离", "周跑量"],
   },
   derived: {
     label: "derived",
     dot: "bg-amber-500",
     title: "推算",
     text: "佳明 API 没开放的指标，用公开方法推算，和手表数值会不同。",
-    examples: ["训练负荷", "跑力", "成绩预测", "准备度", "恢复时间"],
+    examples: ["CTL / ATL / TSB", "ACWR", "单调性", "强度分布", "跑力 VDOT", "成绩预测", "训练配速", "今日准备度", "恢复时间"],
   },
 }
 
@@ -51,6 +53,19 @@ export const ALGORITHMS: { name: string; tier: Tier; how: string; basis: string 
   { name: "预计恢复时间", tier: "derived", how: "“最近训练 TE 分档”“负荷回落”“红灯兜底”三者取最大", basis: "教练经验 + PMC" },
 ]
 
+export const PIPELINE: { title: string; text: string }[] = [
+  { title: "你的手表", text: "跑步、睡眠、HRV 等数据照常同步" },
+  { title: "佳明 Connect 云端", text: "佳明账号里的原始记录" },
+  { title: "佳明官方 Personal API", text: "只读，用你自己生成的 Key" },
+  { title: "garmin-coach（你的电脑）", text: "Python 纯函数计算，标注每个字段的来源" },
+  { title: "你的 AI 助手", text: "只负责解释，一个数都不算" },
+]
+
+export const PIPELINE_NOTES = [
+  "没有任何第三方服务器：数据只在佳明官方接口和你自己的电脑之间传输。",
+  "工具返回的是裁剪、汇总后的紧凑 JSON，不是成千上万行原始传感器数据；这部分会发给你所用 AI 助手的模型服务商。",
+]
+
 export type ClientStatus = "tested" | "pending" | "blocked" | "untested"
 
 export const CLIENT_STATUS: Record<ClientStatus, string> = {
@@ -63,11 +78,11 @@ export const CLIENT_STATUS: Record<ClientStatus, string> = {
 export const CLIENTS_TESTED_ON = "2026-12-08，Mac"
 
 export const CLIENTS: { name: string; status: ClientStatus; note: string }[] = [
+  { name: "WorkBuddy 5.12.3", status: "tested", note: "AI 能全程自行安装并写入 ~/.workbuddy/mcp.json，完全重启后识别 8 个工具，真实问答正确区分来源" },
+  { name: "豆包工作（豆包电脑版 2.38.20）", status: "tested", note: "AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”手动填表；本地电脑模式下真实问答正确区分来源" },
   { name: "Hermes（含微信）", status: "tested", note: "真实问答正常，识别 8 个工具" },
   { name: "Codex CLI 0.172", status: "tested", note: "真实问答正常，正确区分“推算跑力”和“佳明 VO2max”" },
   { name: "Cursor（cursor-agent 2026.12.04）", status: "tested", note: "命令行实测通过；编辑器共用同一份配置" },
-  { name: "WorkBuddy 5.12.3", status: "tested", note: "AI 能全程自行安装并写入 ~/.workbuddy/mcp.json，完全重启后识别 8 个工具，真实问答正确区分来源" },
-  { name: "豆包工作（豆包电脑版 2.38.20）", status: "tested", note: "AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”手动填表；本地电脑模式下真实问答正确区分来源" },
   { name: "Claude Code", status: "blocked", note: "配置命令已给出，本机账号余额不足，未跑通问答" },
   { name: "Gemini CLI", status: "blocked", note: "已停止支持个人账号，无法实测" },
   { name: "Claude 桌面版、Trae 等", status: "untested", note: "支持本地 MCP，按通用 JSON 配置即可" },
@@ -80,11 +95,17 @@ export const HUMAN_STEPS: { title: string; time: string; text: string }[] = [
   { title: "每年续一次", time: "每年", text: "Key 最长 1 年有效，到期后重新生成并保存。" },
 ]
 
-export const ROADMAP: { title: string; text: string; done: boolean }[] = [
-  { title: "核心指标与逐字段来源标注", text: "官方 API 直连、.fit 逐秒复盘、训练负荷、跑力与成绩预测、准备度、恢复时间。", done: true },
-  { title: "阈值心率 / 阈值配速自动识别", text: "从 .fit 找持续 20–60 分钟的稳定高强度段。", done: false },
-  { title: "马拉松能力评级 · 负荷焦点", text: "基于跑力、长距离与周跑量；按 TE 与心率区间推算低有氧 / 高有氧 / 无氧。", done: false },
-  { title: "开放个人调参", text: "最大 / 静息心率、时间常数、准备度阈值等可自行调整，改过的参数写进返回结果。", done: false },
+export type RoadmapStatus = "done" | "planned" | "skipped"
+
+export const ROADMAP: { title: string; text: string; status: RoadmapStatus }[] = [
+  { title: "核心指标与逐字段来源标注", text: "官方 API 直连、.fit 逐秒复盘、训练负荷、跑力与成绩预测、准备度、恢复时间。", status: "done" },
+  { title: "阈值心率 / 阈值配速自动识别", text: "从 .fit 找持续 20–60 分钟的稳定高强度段，不用专门测试。", status: "planned" },
+  { title: "跑力自动校准", text: "从 .fit 找最佳 10–30 分钟强度段自动校准，减少手动调参。", status: "planned" },
+  { title: "马拉松能力评级", text: "高驰有、佳明没有：基于跑力、近期长距离与周跑量。", status: "planned" },
+  { title: "负荷焦点", text: "佳明手表有、API 没开放：按 TE 与心率区间推算低有氧 / 高有氧 / 无氧。", status: "planned" },
+  { title: "开放个人调参", text: "最大 / 静息心率、时间常数、准备度阈值等可自行调整，改过的参数写进返回结果。", status: "planned" },
+  { title: "耐力分数 / 爬坡分数", text: "依赖佳明私有模型，公开方法难以对齐，暂不做。", status: "skipped" },
+  { title: "把课表写进手表", text: "佳明官方 Personal API 只读，不使用非官方登录方式，暂不做。", status: "skipped" },
 ]
 
 export const FAQ: { q: string; a: string }[] = [

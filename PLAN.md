@@ -90,6 +90,7 @@
 - 客户端实测（2026-12-08，Mac）：Hermes（用户实测）、Codex CLI 0.172、cursor-agent 2026.12.04、**WorkBuddy 5.12.3**、**豆包工作（豆包电脑版 2.38.20）** ✅；Claude Code（账号余额不足）、Gemini CLI（个人账号停用）未完成。
   - **WorkBuddy 5.12.3 实测结论**：直接发送 README 安装提示词，AI 自行完成 clone 到 `~/garmin-coach-mcp`、装依赖、写入 `~/.workbuddy/mcp.json`；完全重启后 `~/.workbuddy/mcp-tool-list.json` 识别全部 8 个工具，真实问答正确输出近 7 天 1 次 / 10.01 km，明确区分推算跑力 VDOT 45.2（`derived`）与佳明官方 VO2max 51.7（`garmin`）。
   - **豆包工作（豆包电脑版 2.38.20）实测结论**：本地电脑模式下 AI 能读 `INSTALL.md`、准备环境并给出表单字段，但不支持纯文本配置或 JSON 导入，必须在“新建自定义连接器”界面手动逐条填表（且命令和 `--directory` 路径必须填绝对路径）；保存后真实问答全部通过，准确区分 `佳明原样`（VO2max 51.7、心率参数）/ `精确计算`（VO2max 近 90 天 +0.5、静息心率 66.5）/ `推算`（VDOT 45.2、成绩预测与训练配速）。
+- 主页与 README 补充“数据是怎么来的”（数据链路 → 现有数据三类清单 → 未来扩展计划，含暂不做项及原因）、GitHub Star 入口；客户端表与安装文档按实测把 WorkBuddy、豆包工作排在最前。
 
 ---
 

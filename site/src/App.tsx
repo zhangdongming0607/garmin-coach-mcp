@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react"
 import {
   Activity,
   ArrowRight,
+  ChevronRight,
+  CircleSlash,
   CalendarClock,
   Check,
   CircleCheck,
@@ -13,6 +15,7 @@ import {
   Save,
   Scale,
   SlidersHorizontal,
+  Star,
   Sun,
 } from "lucide-react"
 
@@ -32,10 +35,14 @@ import {
   DOCS,
   FAQ,
   HUMAN_STEPS,
+  PIPELINE,
+  PIPELINE_NOTES,
   REPO,
   ROADMAP,
+  STARGAZERS,
   TIERS,
   type ClientStatus,
+  type RoadmapStatus,
   type Tier,
 } from "@/content"
 import INSTALL_PROMPT from "@/install-prompt.txt?raw"
@@ -44,6 +51,7 @@ const NAV = [
   { href: "#vision", label: "愿景" },
   { href: "#install", label: "安装" },
   { href: "#sources", label: "数据来源" },
+  { href: "#roadmap", label: "路线图" },
   { href: "#clients", label: "客户端" },
   { href: "#faq", label: "常见问题" },
 ]
@@ -116,6 +124,31 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+function useStars() {
+  const [stars, setStars] = useState<number | null>(null)
+  useEffect(() => {
+    fetch("https://api.github.com/repos/zhangdongming0607/garmin-coach-mcp")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => typeof d?.stargazers_count === "number" && setStars(d.stargazers_count))
+      .catch(() => {})
+  }, [])
+  return stars
+}
+
+function StarButton({ size = "sm", label = "Star" }: { size?: "sm" | "lg"; label?: string }) {
+  const stars = useStars()
+  return (
+    <Button variant="outline" size={size} className={size === "lg" ? "px-4" : undefined} asChild>
+      <a href={REPO}>
+        <GitHubIcon className="size-4" />
+        <Star data-icon="inline-start" className="fill-amber-400 text-amber-400" />
+        {label}
+        {!!stars && <span className="ml-1 border-l pl-2 tabular-nums text-muted-foreground">{stars}</span>}
+      </a>
+    </Button>
+  )
+}
+
 function ThemeToggle() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"))
   useEffect(() => {
@@ -170,12 +203,7 @@ function Header() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="sm" asChild>
-            <a href={REPO}>
-              <GitHubIcon className="size-4" />
-              GitHub
-            </a>
-          </Button>
+          <StarButton />
           <ThemeToggle />
         </div>
       </div>
@@ -216,8 +244,12 @@ function Hero() {
             <a href={DOCS.metrics}>查看算法与参数</a>
           </Button>
         </div>
+        <a href={REPO} className="mt-5 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <Star className="size-4 fill-amber-400 text-amber-400" />
+          觉得有用？在 GitHub 上点个 Star，让更多跑者看到
+        </a>
 
-        <div className="mt-16 w-full max-w-3xl rounded-xl border bg-card p-1.5 text-left shadow-[0_24px_60px_-24px_rgba(0,0,0,0.25)]">
+        <div className="mt-14 w-full max-w-3xl rounded-xl border bg-card p-1.5 text-left shadow-[0_24px_60px_-24px_rgba(0,0,0,0.25)]">
           <div className="flex items-center gap-1.5 px-3 py-2">
             <span className="size-2.5 rounded-full bg-muted-foreground/25" />
             <span className="size-2.5 rounded-full bg-muted-foreground/25" />
@@ -295,7 +327,7 @@ function Install() {
       id="install"
       eyebrow="安装"
       title="安装这件事，交给你的 AI 助手"
-      description="把下面这段话发给任何能执行终端命令的 AI 助手（Hermes、Codex、Cursor、Claude Code、WorkBuddy、豆包工作“本地电脑”模式等），它会读安装说明，下载、配置并接入它自己。"
+      description="把下面这段话发给任何能执行终端命令的 AI 助手（WorkBuddy、豆包工作“本地电脑”模式、Hermes、Codex、Cursor、Claude Code 等），它会读安装说明，下载、配置并接入它自己。"
     >
       <Tabs defaultValue="agent" className="gap-4">
         <TabsList>
@@ -373,14 +405,42 @@ function Sources() {
     <Section
       id="sources"
       eyebrow="数据来源"
-      title="每个数，都标明从哪来"
+      title="数据是怎么来的"
       description={
         <>
-          每个工具的返回都带 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm text-foreground">data_sources</code>，逐字段标明来源，并要求 AI 引用推算值时必须注明“推算”，不能说成手表数据。
+          从手表到 AI 的每一步都公开。每个工具的返回都带 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm text-foreground">data_sources</code>，逐字段标明来源，并要求 AI 引用推算值时必须注明“推算”，不能说成手表数据。
         </>
       }
     >
-      <div className="grid gap-4 md:grid-cols-3">
+      <h3 className="text-lg font-semibold tracking-tight">数据链路</h3>
+      <ol className="mt-6 grid gap-3 md:grid-cols-5">
+        {PIPELINE.map((step, i) => (
+          <li key={step.title} className="relative">
+            <Card size="sm" className={cn("h-full", i === 3 && "ring-2 ring-foreground/80")}>
+              <CardHeader>
+                <div className="font-mono text-xs text-muted-foreground">0{i + 1}</div>
+                <CardTitle>{step.title}</CardTitle>
+                <CardDescription className="leading-5">{step.text}</CardDescription>
+              </CardHeader>
+            </Card>
+            {i < PIPELINE.length - 1 && (
+              <ChevronRight className="absolute top-1/2 -right-3 z-10 hidden size-4 -translate-y-1/2 rounded-full bg-background text-muted-foreground md:block" />
+            )}
+          </li>
+        ))}
+      </ol>
+      <ul className="mt-4 space-y-1 text-sm text-muted-foreground">
+        {PIPELINE_NOTES.map((n) => (
+          <li key={n} className="flex gap-2">
+            <Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />
+            {n}
+          </li>
+        ))}
+      </ul>
+
+      <h3 className="mt-16 text-lg font-semibold tracking-tight">现在有哪些数据</h3>
+      <p className="mt-1 text-sm text-muted-foreground">按来源分三类。完整字段清单见指标说明。</p>
+      <div className="mt-6 grid gap-4 md:grid-cols-3">
         {(Object.keys(TIERS) as Tier[]).map((k) => {
           const t = TIERS[k]
           return (
@@ -392,7 +452,7 @@ function Sources() {
                 <CardTitle>{t.title}</CardTitle>
                 <CardDescription className="leading-6">{t.text}</CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-wrap gap-1.5">
+              <CardContent className="flex flex-row flex-wrap gap-1.5">
                 {t.examples.map((e) => (
                   <Badge key={e} variant="secondary" className="font-normal">{e}</Badge>
                 ))}
@@ -486,17 +546,26 @@ function Clients() {
   )
 }
 
+const ROADMAP_STATUS: Record<RoadmapStatus, string> = { done: "已完成", planned: "计划中", skipped: "暂不做" }
+
 function Roadmap() {
   return (
-    <Section id="roadmap" eyebrow="路线图" title="接下来做什么" description="新增推算指标沿用同一套规矩：公式、输入、参数表（与代码自动比对）、文献、单元测试缺一不可。">
-      <ol className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+    <Section
+      id="roadmap"
+      eyebrow="路线图"
+      title="未来扩展计划"
+      description="先补佳明 API 没开放的指标，再补其他平台（如高驰）有而佳明没有的指标。新增推算指标沿用同一套规矩：公式、输入、参数表（与代码自动比对）、文献、单元测试缺一不可。"
+    >
+      <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {ROADMAP.map((r) => (
           <li key={r.title}>
-            <Card size="sm" className={cn("h-full", !r.done && "bg-muted/30")}>
+            <Card size="sm" className={cn("h-full", r.status === "skipped" && "bg-muted/40 opacity-80")}>
               <CardHeader>
                 <div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-                  {r.done ? <CircleCheck className="size-4 text-emerald-500" /> : <span className="size-4 rounded-full border-2 border-dashed border-muted-foreground/40" />}
-                  {r.done ? "已完成" : "计划中"}
+                  {r.status === "done" && <CircleCheck className="size-4 text-emerald-500" />}
+                  {r.status === "planned" && <span className="size-4 rounded-full border-2 border-dashed border-muted-foreground/50" />}
+                  {r.status === "skipped" && <CircleSlash className="size-4" />}
+                  {ROADMAP_STATUS[r.status]}
                 </div>
                 <CardTitle>{r.title}</CardTitle>
                 <CardDescription className="leading-6">{r.text}</CardDescription>
@@ -505,6 +574,11 @@ function Roadmap() {
           </li>
         ))}
       </ol>
+      <p className="mt-4 text-sm text-muted-foreground">
+        想要什么指标？欢迎
+        <a className="font-medium text-foreground underline underline-offset-4" href={DOCS.issues}>在 GitHub 提 issue</a>
+        。
+      </p>
     </Section>
   )
 }
@@ -525,13 +599,37 @@ function Faq() {
 }
 
 function Feedback() {
+  const stars = useStars()
   return (
     <section id="feedback" className="border-t py-20 md:py-24">
-      <div className="mx-auto max-w-6xl px-6">
-        <Card className="bg-muted/40">
-          <CardContent className="flex flex-col gap-10 py-4 md:flex-row md:items-center md:justify-between">
-            <div className="max-w-xl">
-              <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">帮我们把数据校准得更准</h2>
+      <div className="mx-auto grid max-w-6xl gap-4 px-6 lg:grid-cols-5">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <div className="mb-2 flex size-9 items-center justify-center rounded-lg border bg-muted/50">
+              <Star className="size-4 fill-amber-400 text-amber-400" />
+            </div>
+            <CardTitle className="text-2xl font-semibold tracking-tight">欢迎来 GitHub 点个 Star</CardTitle>
+            <CardDescription className="leading-7">
+              这是个人维护的开源项目。一个 Star 能让更多跑者看到它，也是我们继续补指标、做校准的动力。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="mt-auto flex flex-row flex-wrap items-center gap-3">
+            <Button asChild>
+              <a href={REPO}>
+                <Star data-icon="inline-start" />
+                去 GitHub 点 Star
+              </a>
+            </Button>
+            <Button variant="outline" asChild>
+              <a href={STARGAZERS}>{stars ? `已有 ${stars} 位跑者 Star` : "看看谁点了 Star"}</a>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-muted/40 lg:col-span-3">
+          <CardContent className="flex flex-col gap-8 py-2 md:flex-row md:items-center md:justify-between">
+            <div className="max-w-md">
+              <h2 className="text-2xl font-semibold tracking-tight">帮我们把数据校准得更准</h2>
               <p className="mt-3 leading-7 text-muted-foreground">
                 推算值和手表显示、实际比赛成绩差得多？提交一条校准反馈，写上两边的数和手表型号即可，不需要上传任何原始文件或 Key。
               </p>
@@ -547,14 +645,14 @@ function Feedback() {
                 </Button>
               </div>
             </div>
-            <div className="w-full max-w-xs divide-y rounded-lg border bg-background text-sm">
+            <div className="w-full shrink-0 divide-y rounded-lg border bg-background text-sm md:w-64">
               {[
                 ["本工具 · 跑力", "45.2", "derived"],
                 ["手表 · VO2max", "51.7", "garmin"],
                 ["10K 实际成绩", "?", null],
               ].map(([k, v, tier]) => (
                 <div key={k} className="flex items-center justify-between gap-4 px-4 py-3">
-                  <span className="text-muted-foreground">{k}</span>
+                  <span className="whitespace-nowrap text-muted-foreground">{k}</span>
                   <span className="flex items-center gap-2 font-medium tabular-nums">
                     {v}
                     {tier && <TierBadge tier={tier as Tier} />}
@@ -578,8 +676,8 @@ export default function App() {
         <Vision />
         <Install />
         <Sources />
-        <Clients />
         <Roadmap />
+        <Clients />
         <Faq />
         <Feedback />
       </main>

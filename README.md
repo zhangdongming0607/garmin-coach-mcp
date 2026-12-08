@@ -1,8 +1,12 @@
 # garmin-coach-mcp
 
+[![GitHub stars](https://img.shields.io/github/stars/zhangdongming0607/garmin-coach-mcp?style=social)](https://github.com/zhangdongming0607/garmin-coach-mcp/stargazers)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![项目主页](https://img.shields.io/badge/项目主页-github.io-black.svg)](https://zhangdongming0607.github.io/garmin-coach-mcp/)
+
 **让 AI 读懂你的佳明跑步数据，并且每个数都说得清来源。**
 
-基于佳明官方 **Garmin Personal API** 的跑步教练 MCP，原生支持中国区 `garmin.cn` 与国际区 `garmin.com`。接入 Hermes、Codex、Cursor、豆包工作、WorkBuddy 等 AI 助手后，可以直接问：
+基于佳明官方 **Garmin Personal API** 的跑步教练 MCP，原生支持中国区 `garmin.cn` 与国际区 `garmin.com`。接入 WorkBuddy、豆包工作、Hermes、Codex、Cursor 等 AI 助手后，可以直接问：
 
 - “分析我最近一次跑步，最后 2 公里掉速了吗？心率漂移多少？”
 - “我今天适合跑步吗？多久能完全恢复？”
@@ -10,6 +14,8 @@
 - “按我现在的跑力，半马能跑多少？轻松跑配速该多少？”
 
 🌐 项目主页：<https://zhangdongming0607.github.io/garmin-coach-mcp/>
+
+⭐ 觉得有用？请在 GitHub 上[点个 Star](https://github.com/zhangdongming0607/garmin-coach-mcp)，让更多跑者看到它。
 
 ---
 
@@ -27,7 +33,7 @@
 <a id="install"></a>
 ## 安装：交给你的 AI 助手
 
-不用自己敲命令。把下面这段话原样发给你的 AI 助手（需要它能执行终端命令，比如 Hermes、Codex、Cursor、Claude Code、WorkBuddy、豆包工作的“本地电脑”模式）：
+不用自己敲命令。把下面这段话原样发给你的 AI 助手（需要它能执行终端命令，比如 WorkBuddy、豆包工作的“本地电脑”模式、Hermes、Codex、Cursor、Claude Code）：
 
 ```text
 请帮我安装 garmin-coach-mcp（读取佳明跑步数据的 MCP 服务）。
@@ -59,11 +65,11 @@ Key 只保存在你自己电脑上（`~/.config/garmin/`，仅本人可读）。
 
 | 客户端 | 状态 | 说明 |
 |---|---|---|
+| WorkBuddy 5.12.3 | ✅ 已实测 | AI 能全程自行安装并写入 `~/.workbuddy/mcp.json`，完全重启后识别 8 个工具，真实问答正确区分来源 |
+| 豆包工作（豆包电脑版 2.38.20） | ✅ 已实测 | AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”界面手动填表；本地电脑模式下真实问答正确区分来源 |
 | Hermes（含微信） | ✅ 已实测 | 真实问答正常；`hermes mcp test` 识别 8 个工具 |
 | Codex CLI 0.172 | ✅ 已实测 | 真实问答正常，正确区分“推算跑力”和“佳明 VO2max” |
 | Cursor（cursor-agent 2026.12.04） | ✅ 已实测 | 同上；Cursor 编辑器与命令行共用同一份 MCP 配置 |
-| WorkBuddy 5.12.3 | ✅ 已实测 | AI 能全程自行安装并写入 `~/.workbuddy/mcp.json`，完全重启后识别 8 个工具，真实问答正确区分来源 |
-| 豆包工作（豆包电脑版 2.38.20） | ✅ 已实测 | AI 能准备环境并给出配置，但客户端不支持导入 JSON，需在“新建自定义连接器”界面手动填表；本地电脑模式下真实问答正确区分来源 |
 | Claude Code | ⚠️ 未完成 | 配置命令已给出；本机 Claude Code 账号余额不足，未能跑通问答 |
 | Gemini CLI | ⚠️ 未完成 | 本机 Gemini CLI 已停止支持个人账号，无法实测 |
 | Claude 桌面版、Trae 等 | 未测 | 支持本地 MCP，按通用 JSON 配置即可 |
@@ -72,15 +78,27 @@ Key 只保存在你自己电脑上（`~/.config/garmin/`，仅本人可读）。
 
 ---
 
+<a id="data"></a>
 ## 数据是怎么来的
 
-每个工具的返回都带 `data_sources`，标明**每个字段**属于哪一类，并明确要求 AI 引用推算值时注明“推算”、不能说成手表数据：
+### 数据链路
 
-| 标注 | 含义 | 例子 |
+```text
+你的手表 → 佳明 Connect 云端 → 佳明官方 Personal API（只读，用你自己的 Key）
+        → garmin-coach（在你电脑上运行，Python 纯函数计算）→ 你的 AI 助手（只负责解释，不算数）
+```
+
+- 没有任何第三方服务器：数据只在佳明官方接口和你自己的电脑之间传输。
+- 工具返回的是裁剪、汇总后的紧凑 JSON（不是成千上万行原始传感器数据），这部分会发给你所用的 AI 助手的模型服务商。
+- 每个工具的返回都带 `data_sources`，标明**每个字段**属于哪一类，并明确要求 AI 引用推算值时注明“推算”、不能说成手表数据。
+
+### 现在有哪些数据
+
+| 标注 | 含义 | 现有数据 |
 |---|---|---|
-| `garmin` 佳明原样 | 官方 API 原样返回，只做单位换算 | 睡眠、HRV、静息心率、身体电量、佳明 VO2max、训练效果 TE |
-| `computed` 精确计算 | 对佳明原始数据（含 `.fit` 逐秒记录）的确定性计算，可复核，不是估算 | 剔除等红灯后的移动配速、有氧解耦率、每公里分段、HRV 基线 |
-| `derived` 推算 | 佳明 API 没开放的指标，用公开方法推算，**和手表数值会不同** | 训练负荷、跑力、成绩预测、准备度、恢复时间 |
+| `garmin` 佳明原样 | 官方 API 原样返回，只做单位换算 | 活动摘要（距离、时长、心率、爬升、步频）、训练效果 TE、单次训练负荷、VO2max、心率区间时长与设置、手表分圈、睡眠与睡眠分、夜间 HRV 与基线、静息心率、压力、身体电量、血氧、呼吸、生理周期 |
+| `computed` 精确计算 | 对佳明原始数据（含 `.fit` 逐秒记录）的确定性计算，可复核，不是估算 | 剔除等红灯后的移动配速与停顿时长、有氧解耦率（心率漂移）、每公里分段与掉速、自定义区间（如最后 2 km）、心率区间分布、HRV 与静息心率基线偏离、周跑量 |
+| `derived` 推算 | 佳明 API 没开放的指标，用公开方法推算，**和手表数值会不同** | 训练负荷 CTL / ATL / TSB、急慢性负荷比 ACWR、单调性、强度分布、跑力 VDOT、5K–全马成绩预测、训练配速、今日准备度、预计恢复时间 |
 
 主要算法一览（完整公式、全部参数默认值和文献见 **[指标说明](docs/METRICS.md)**）：
 
@@ -96,6 +114,19 @@ Key 只保存在你自己电脑上（`~/.config/garmin/`，仅本人可读）。
 | 预计恢复时间 | derived | 取“最近训练 TE 分档”“负荷回落”“红灯兜底”三者最大值 | 教练经验 + PMC 模型 |
 
 所有计算由 Python 纯函数完成并有单元测试，**大模型一个数都不算**。
+
+### 未来计划
+
+| 计划 | 说明 |
+|---|---|
+| 阈值心率 / 阈值配速自动识别 | 从 `.fit` 找持续 20–60 分钟的稳定高强度段，不用专门测试 |
+| 跑力自动校准 | 从 `.fit` 找最佳 10–30 分钟强度段自动校准，减少手动调参 |
+| 马拉松能力评级 | 高驰有、佳明没有：基于跑力、近期长距离与周跑量 |
+| 负荷焦点（低有氧 / 高有氧 / 无氧） | 佳明手表有、API 没开放：按 TE 与心率区间推算 |
+| 开放个人调参 | 最大 / 静息心率、时间常数、准备度阈值等可自行调整，改过的参数写进返回结果 |
+| 暂不做 | 耐力分数 / 爬坡分数；把课表写进手表（佳明官方 API 只读） |
+
+新增推算指标沿用同一套规矩：公式、输入、参数表（与代码自动比对）、文献、单元测试缺一不可。想要什么指标，欢迎[提 issue](https://github.com/zhangdongming0607/garmin-coach-mcp/issues)。
 
 ## 8 个工具
 
@@ -126,5 +157,7 @@ uv run pytest -q
 - `tests/test_data_sources.py` 检查每个工具返回的每个字段都有来源标注。
 - `tests/test_install.py` 用 `garmin-coach mcp-config` 生成的配置实际启动服务，确认 8 个工具都在。
 - 项目主页源码在 `site/`（Vite + React + shadcn/ui）。文案和客户端实测表在 `site/src/content.ts`，安装提示词在 `site/src/install-prompt.txt`（测试保证和本 README 一字不差）。本地预览：`cd site && pnpm install && pnpm dev`；推送到 main 后由 GitHub Actions 自动发布。
+
+⭐ 如果这个项目对你有帮助，欢迎在 GitHub 上[点个 Star](https://github.com/zhangdongming0607/garmin-coach-mcp)。
 
 本项目与佳明（Garmin）公司无关联，仅调用佳明公开的 Personal API。[MIT License](LICENSE)。
