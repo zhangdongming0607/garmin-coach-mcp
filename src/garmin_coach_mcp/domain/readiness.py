@@ -10,6 +10,56 @@ import statistics
 from typing import Any
 
 from .formatting import format_duration_hms, meters_to_km, safe_round, speed_to_pace_str
+from .provenance import derived_source
+from .training_load import ACWR_CAUTION, ACWR_HIGH, TSB_OVERREACHING
+
+BASE_SCORE = 80.0
+RED_SCORE_CUTOFF = 58
+YELLOW_SCORE_CUTOFF = 74
+MIN_BASELINE_SAMPLES = 3
+
+SLEEP_RED_HOURS = 5.5
+SLEEP_RED_SCORE = 50
+SLEEP_YELLOW_HOURS = 6.5
+SLEEP_YELLOW_SCORE = 68
+SLEEP_BONUS_HOURS = 7.5
+SLEEP_BONUS_SCORE = 80
+
+HRV_RED_MARGIN_BELOW_BASELINE_MS = 4.0
+HRV_DROP_VS_MEAN_RATIO = 0.86
+
+RHR_RED_DELTA_BPM = 6.0
+RHR_YELLOW_DELTA_BPM = 3.5
+
+BODY_BATTERY_RED_PEAK = 45
+BODY_BATTERY_YELLOW_PEAK = 65
+BODY_BATTERY_LOW_LATEST = 25
+
+HARD_RUN_MIN_KM = 10.0
+HARD_RUN_MIN_AEROBIC_TE = 3.8
+HARD_RUN_RECENT_COUNT = 2
+
+TSB_FRESH_POSITIVE = 5.0
+
+SCORE_ADJUSTMENTS: dict[str, float] = {
+    "sleep_red": -25.0,
+    "sleep_yellow": -12.0,
+    "sleep_good": 6.0,
+    "hrv_red": -24.0,
+    "hrv_yellow": -13.0,
+    "hrv_drop_vs_mean": -12.0,
+    "hrv_good": 5.0,
+    "rhr_red": -20.0,
+    "rhr_yellow": -10.0,
+    "body_battery_red": -18.0,
+    "body_battery_yellow": -8.0,
+    "body_battery_good": 4.0,
+    "body_battery_low_latest": -10.0,
+    "recent_hard_run": -8.0,
+    "acwr_high": -12.0,
+    "acwr_caution": -6.0,
+    "tsb_overreaching": -10.0,
+}
 
 RUNNING_TYPE_KEYS = {
     "running",
@@ -70,10 +120,12 @@ def normalize_activity_summary(raw: dict[str, Any]) -> dict[str, Any]:
         "sport": type_key,
         "is_running": type_key in RUNNING_TYPE_KEYS or "run" in type_key,
         "start_time_local": summary.get("startTimeLocal") or raw.get("startTimeLocal"),
+        "start_time_gmt": summary.get("startTimeGMT") or raw.get("startTimeGMT"),
         "distance_km": meters_to_km(distance_m),
         "moving_duration": format_duration_hms(moving_s),
         "moving_seconds": int(round(float(moving_s))) if isinstance(moving_s, (int, float)) else None,
         "elapsed_duration": format_duration_hms(elapsed_s),
+        "elapsed_seconds": int(round(float(elapsed_s))) if isinstance(elapsed_s, (int, float)) else None,
         "paused_seconds": int(round(paused_s)) if paused_s is not None else None,
         "moving_pace": speed_to_pace_str(avg_speed),
         "elapsed_pace": speed_to_pace_str(elapsed_speed),
@@ -89,7 +141,17 @@ def normalize_activity_summary(raw: dict[str, Any]) -> dict[str, Any]:
         "training_effect_label": summary.get("trainingEffectLabel") or raw.get("trainingEffectLabel"),
         "training_load": safe_round(summary.get("activityTrainingLoad"), 1),
         "vo2max": safe_round(summary.get("vO2MaxValue"), 1),
+        "hr_time_in_zone_s": _extract_time_in_zones(summary, raw),
     }
+
+
+def _extract_time_in_zones(summary: dict[str, Any], raw: dict[str, Any]) -> list[float] | None:
+    """Garmin activity summaries may carry `hrTimeInZone_1..5` (seconds)."""
+    vals: list[float] = []
+    for i in range(1, 6):
+        v = summary.get(f"hrTimeInZone_{i}", raw.get(f"hrTimeInZone_{i}"))
+        vals.append(float(v) if isinstance(v, (int, float)) else 0.0)
+    return vals if any(v > 0 for v in vals) else None
 
 
 def normalize_sleep(raw: Any) -> dict[str, Any] | None:
@@ -211,20 +273,40 @@ def extract_daily_rhr_and_stress(raw_summaries: Any) -> list[dict[str, Any]]:
         cdate = item.get("calendarDate")
         if not cdate:
             continue
+        # Personal API v2 `dailysummaries` nests metrics (heartRate/stress/bodyBattery/...);
+        # older/legacy payloads are flat. Support both.
+        hr = _sub(item, "heartRate")
+        stress = _sub(item, "stress")
+        bb = _sub(item, "bodyBattery")
+        steps_obj = _sub(_sub(item, "movement"), "steps")
         rows.append(
             {
                 "date": cdate,
-                "resting_hr_bpm": item.get("restingHeartRate"),
-                "min_hr_bpm": item.get("minHeartRate"),
-                "max_hr_bpm": item.get("maxHeartRate"),
-                "avg_stress": item.get("averageStressLevel"),
-                "steps": item.get("totalSteps"),
-                "body_battery_high": item.get("bodyBatteryHighestValue"),
-                "body_battery_low": item.get("bodyBatteryLowestValue"),
-                "body_battery_latest": item.get("bodyBatteryMostRecentValue"),
+                "resting_hr_bpm": _first(hr.get("restingValue"), item.get("restingHeartRate")),
+                "min_hr_bpm": _first(hr.get("minValue"), item.get("minHeartRate")),
+                "max_hr_bpm": _first(hr.get("maxValue"), item.get("maxHeartRate")),
+                "avg_stress": _first(stress.get("avgLevel"), item.get("averageStressLevel")),
+                "steps": _first(steps_obj.get("value"), steps_obj.get("total"), item.get("totalSteps")),
+                "body_battery_high": _first(bb.get("maxValue"), item.get("bodyBatteryHighestValue")),
+                "body_battery_low": _first(bb.get("minValue"), item.get("bodyBatteryLowestValue")),
+                "body_battery_latest": _first(bb.get("latestValue"), item.get("bodyBatteryMostRecentValue")),
+                "avg_spo2": _sub(item, "pulseOx").get("avgValue"),
+                "avg_respiration": _sub(item, "respiration").get("avgValue"),
             }
         )
     return sorted(rows, key=lambda r: str(r["date"]))
+
+
+def _sub(obj: Any, key: str) -> dict[str, Any]:
+    val = obj.get(key) if isinstance(obj, dict) else None
+    return val if isinstance(val, dict) else {}
+
+
+def _first(*vals: Any) -> Any:
+    for v in vals:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return v
+    return None
 
 
 def evaluate_readiness(
@@ -236,6 +318,7 @@ def evaluate_readiness(
     daily_history: list[dict[str, Any]],
     body_battery_today: dict[str, Any] | None,
     recent_runs_7d: list[dict[str, Any]],
+    training_load: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Deterministically evaluate whether today is suitable for running and at what intensity.
 
@@ -243,7 +326,8 @@ def evaluate_readiness(
     - Starts from neutral/good base of 80 points (or weighted available signals)
     - Deducts or adds points with logged human-readable explanations.
     """
-    score = 80.0
+    adj = SCORE_ADJUSTMENTS
+    score = BASE_SCORE
     flags: list[str] = []
     positives: list[str] = []
     red_triggers = 0
@@ -253,23 +337,23 @@ def evaluate_readiness(
     if sleep and sleep.get("sleep_hours") is not None:
         sh = float(sleep["sleep_hours"])
         sscore = sleep.get("sleep_score")
-        if sh < 5.5 or (isinstance(sscore, int) and sscore < 50):
-            score -= 25.0
+        if sh < SLEEP_RED_HOURS or (isinstance(sscore, int) and sscore < SLEEP_RED_SCORE):
+            score += adj["sleep_red"]
             red_triggers += 1
             flags.append(
                 f"睡眠明显不足：昨晚仅睡 {sh} 小时"
                 + (f"（睡眠分 {sscore}）" if sscore is not None else "")
             )
-        elif sh < 6.5 or (isinstance(sscore, int) and sscore < 68):
-            score -= 12.0
+        elif sh < SLEEP_YELLOW_HOURS or (isinstance(sscore, int) and sscore < SLEEP_YELLOW_SCORE):
+            score += adj["sleep_yellow"]
             yellow_triggers += 1
             flags.append(
                 f"睡眠偏少或恢复一般：昨晚 {sh} 小时"
                 + (f"（睡眠分 {sscore}）" if sscore is not None else "")
             )
         else:
-            if sh >= 7.5 and (sscore is None or sscore >= 80):
-                score += 6.0
+            if sh >= SLEEP_BONUS_HOURS and (sscore is None or sscore >= SLEEP_BONUS_SCORE):
+                score += adj["sleep_good"]
             positives.append(
                 f"睡眠充足：{sh} 小时" + (f"（睡眠分 {sscore}）" if sscore is not None else "")
             )
@@ -280,7 +364,7 @@ def evaluate_readiness(
         for d in hrv_history
         if d.get("last_night_avg_ms") is not None and str(d.get("date")) < target_date
     ]
-    baseline_hrv_mean = safe_round(statistics.fmean(hrv_vals), 1) if len(hrv_vals) >= 3 else None
+    baseline_hrv_mean = safe_round(statistics.fmean(hrv_vals), 1) if len(hrv_vals) >= MIN_BASELINE_SAMPLES else None
 
     active_hrv = today_hrv or (hrv_history[-1] if hrv_history else None)
     if active_hrv and active_hrv.get("last_night_avg_ms") is not None:
@@ -288,26 +372,29 @@ def evaluate_readiness(
         status = str(active_hrv.get("status") or "").upper()
         base_low = active_hrv.get("baseline_low_ms")
 
-        if status in {"LOW", "POOR"} or (base_low is not None and ln < float(base_low) - 4):
-            score -= 24.0
+        if status in {"LOW", "POOR"} or (
+            base_low is not None and ln < float(base_low) - HRV_RED_MARGIN_BELOW_BASELINE_MS
+        ):
+            score += adj["hrv_red"]
             red_triggers += 1
             flags.append(
                 f"夜间 HRV 显著偏低：{int(ln)} ms"
                 + (f"（个人基线下沿 {int(base_low)} ms，状态 {status}）" if base_low else f"（状态 {status}）")
             )
         elif status == "UNBALANCED" or (base_low is not None and ln < float(base_low)):
-            score -= 13.0
+            score += adj["hrv_yellow"]
             yellow_triggers += 1
             flags.append(
                 f"夜间 HRV 低于平衡区间：{int(ln)} ms"
                 + (f"（基线下沿 {int(base_low)} ms）" if base_low else "")
             )
-        elif baseline_hrv_mean is not None and ln < baseline_hrv_mean * 0.86:
-            score -= 12.0
+        elif baseline_hrv_mean is not None and ln < baseline_hrv_mean * HRV_DROP_VS_MEAN_RATIO:
+            score += adj["hrv_drop_vs_mean"]
             yellow_triggers += 1
-            flags.append(f"夜间 HRV ({int(ln)} ms) 较近期均值 ({baseline_hrv_mean} ms) 下跌超 14%")
+            drop_pct = round((1 - HRV_DROP_VS_MEAN_RATIO) * 100)
+            flags.append(f"夜间 HRV ({int(ln)} ms) 较近期均值 ({baseline_hrv_mean} ms) 下跌超 {drop_pct}%")
         else:
-            score += 5.0
+            score += adj["hrv_good"]
             positives.append(f"夜间 HRV 处于良好水平：{int(ln)} ms" + (f"（{status}）" if status else ""))
 
     # 3. Resting Heart Rate (RHR) Elevation Gate
@@ -318,16 +405,16 @@ def evaluate_readiness(
     ]
     today_row = next((r for r in reversed(daily_history) if str(r.get("date")) == target_date), None)
     today_rhr = float(today_row["resting_hr_bpm"]) if today_row and isinstance(today_row.get("resting_hr_bpm"), (int, float)) else None
-    rhr_baseline = safe_round(statistics.fmean(prior_rhrs), 1) if len(prior_rhrs) >= 3 else None
+    rhr_baseline = safe_round(statistics.fmean(prior_rhrs), 1) if len(prior_rhrs) >= MIN_BASELINE_SAMPLES else None
     rhr_delta = safe_round(today_rhr - rhr_baseline, 1) if (today_rhr is not None and rhr_baseline is not None) else None
 
     if rhr_delta is not None and today_rhr is not None and rhr_baseline is not None:
-        if rhr_delta >= 6.0:
-            score -= 20.0
+        if rhr_delta >= RHR_RED_DELTA_BPM:
+            score += adj["rhr_red"]
             red_triggers += 1
             flags.append(f"静息心率显著升高：{int(today_rhr)} bpm（较基线 {rhr_baseline} bpm 偏高 +{rhr_delta} bpm）")
-        elif rhr_delta >= 3.5:
-            score -= 10.0
+        elif rhr_delta >= RHR_YELLOW_DELTA_BPM:
+            score += adj["rhr_yellow"]
             yellow_triggers += 1
             flags.append(f"静息心率轻度偏高：{int(today_rhr)} bpm（较基线 {rhr_baseline} bpm 偏高 +{rhr_delta} bpm）")
         else:
@@ -345,19 +432,19 @@ def evaluate_readiness(
         else (today_row.get("body_battery_latest") if today_row else None)
     )
     if isinstance(bb_peak, (int, float)):
-        if bb_peak < 45:
-            score -= 18.0
+        if bb_peak < BODY_BATTERY_RED_PEAK:
+            score += adj["body_battery_red"]
             red_triggers += 1
             flags.append(f"晨起身体电量峰值过低：{int(bb_peak)}/100（身体未充分充电）")
-        elif bb_peak < 65:
-            score -= 8.0
+        elif bb_peak < BODY_BATTERY_YELLOW_PEAK:
+            score += adj["body_battery_yellow"]
             yellow_triggers += 1
             flags.append(f"今日身体电量峰值一般：{int(bb_peak)}/100")
         else:
-            score += 4.0
+            score += adj["body_battery_good"]
             positives.append(f"身体电量充电充分：峰值 {int(bb_peak)}/100")
-    if isinstance(bb_latest, (int, float)) and bb_latest < 25:
-        score -= 10.0
+    if isinstance(bb_latest, (int, float)) and bb_latest < BODY_BATTERY_LOW_LATEST:
+        score += adj["body_battery_low_latest"]
         yellow_triggers += 1
         flags.append(f"当前剩余身体电量偏低：{int(bb_latest)}/100，晚间不宜上强度")
 
@@ -366,12 +453,12 @@ def evaluate_readiness(
     total_7d_min = int(round(sum(float(r.get("moving_seconds") or 0) for r in recent_runs_7d) / 60.0))
     hard_runs_last_48h = [
         r
-        for r in recent_runs_7d[:2]
-        if (r.get("distance_km") or 0) >= 10.0 or (r.get("aerobic_te") or 0) >= 3.8
+        for r in recent_runs_7d[:HARD_RUN_RECENT_COUNT]
+        if (r.get("distance_km") or 0) >= HARD_RUN_MIN_KM or (r.get("aerobic_te") or 0) >= HARD_RUN_MIN_AEROBIC_TE
     ]
     if hard_runs_last_48h:
         latest_hard = hard_runs_last_48h[0]
-        score -= 8.0
+        score += adj["recent_hard_run"]
         yellow_triggers += 1
         flags.append(
             f"近期刚有较大单次负荷：{latest_hard.get('start_time_local', '')[:10]} "
@@ -379,6 +466,37 @@ def evaluate_readiness(
             + (f"（有氧 TE {latest_hard.get('aerobic_te')}）" if latest_hard.get("aerobic_te") else "")
             + "，注意避免背靠背上强度"
         )
+
+    # 6. Derived training-load gate (ACWR / TSB); only when enough history exists.
+    load_snapshot: dict[str, Any] | None = None
+    if training_load and training_load.get("available"):
+        acwr = training_load.get("acwr")
+        tsb = training_load.get("form_tsb")
+        if isinstance(acwr, (int, float)):
+            if acwr > ACWR_HIGH:
+                score += adj["acwr_high"]
+                yellow_triggers += 1
+                flags.append(f"训练负荷骤增：急慢性负荷比 ACWR {acwr}（>{ACWR_HIGH:g}，伤病风险高）")
+            elif acwr > ACWR_CAUTION:
+                score += adj["acwr_caution"]
+                yellow_triggers += 1
+                flags.append(f"训练负荷上升偏快：ACWR {acwr}（{ACWR_CAUTION:g}–{ACWR_HIGH:g}）")
+        if isinstance(tsb, (int, float)):
+            if tsb < TSB_OVERREACHING:
+                score += adj["tsb_overreaching"]
+                yellow_triggers += 1
+                flags.append(f"疲劳累积过深：状态值 TSB {tsb}（< {TSB_OVERREACHING:g}）")
+            elif tsb > TSB_FRESH_POSITIVE:
+                positives.append(f"身体状态新鲜：TSB {tsb}")
+        load_snapshot = {
+            "fitness_ctl": training_load.get("fitness_ctl"),
+            "fatigue_atl": training_load.get("fatigue_atl"),
+            "form_tsb": tsb,
+            "acwr": acwr,
+            "acwr_status": training_load.get("acwr_status"),
+            "confidence": training_load.get("confidence"),
+            "source": "derived",
+        }
 
     final_score = max(0, min(100, int(round(score))))
 
@@ -397,11 +515,11 @@ def evaluate_readiness(
         signal = "unknown"
         cap = "check_subjective_feel"
         headline = "当日尚未同步睡眠/HRV/心率等恢复数据，请先在 Garmin Connect App 同步手表后再判。"
-    elif red_triggers >= 1 and final_score < 58 or red_triggers >= 2:
+    elif red_triggers >= 1 and final_score < RED_SCORE_CUTOFF or red_triggers >= 2:
         signal = "red"
         cap = "rest_or_walk"
         headline = "生理恢复信号偏红灯：今天建议休息、拉伸或散步，不要硬顶跑步课表。"
-    elif yellow_triggers >= 1 or final_score < 74:
+    elif yellow_triggers >= 1 or final_score < YELLOW_SCORE_CUTOFF:
         signal = "yellow"
         cap = "easy_aerobic_only"
         headline = "恢复处于黄灯区间：适合轻松有氧慢跑（全程压在 Z2 心率内、可轻松聊天），不建议跑间歇或节奏跑。"
@@ -410,10 +528,28 @@ def evaluate_readiness(
         cap = "quality_ok"
         headline = "各项生理恢复指标绿灯：可以按原计划正常训练（含节奏/间歇等质量课，注意热身与体感）。"
 
+    if available_signals == 0:
+        recovery_level = "unknown"
+    elif signal == "red":
+        recovery_level = "not_recovered"
+    elif signal == "yellow":
+        recovery_level = "partially_recovered"
+    else:
+        recovery_level = "recovered"
+
     return {
         "date": target_date,
         "signal": signal,
+        "recovery_level": recovery_level,
         "readiness_score": final_score if available_signals > 0 else None,
+        "provenance": derived_source(
+            f"规则打分：起始 {BASE_SCORE:g} 分，按睡眠、夜间 HRV 与基线、静息心率较基线偏移、身体电量、近期大负荷、"
+            f"ACWR/TSB 逐项加减分；任一红灯项且总分 < {RED_SCORE_CUTOFF} 或两项红灯判红灯，"
+            f"任一黄灯项或总分 < {YELLOW_SCORE_CUTOFF} 判黄灯。",
+            inputs=["睡眠", "HRV", "静息心率", "身体电量", "近期活动"],
+            note="佳明 Personal API 未开放官方“训练准备度”，此分数为本工具独立推算，与手表上的数值不同。",
+            doc_anchor="readiness",
+        ),
         "recommended_intensity_cap": cap,
         "headline": headline,
         "risk_flags": flags,
@@ -430,6 +566,7 @@ def evaluate_readiness(
             "recent_7d_run_count": len(recent_runs_7d),
             "recent_7d_distance_km": total_7d_km,
             "recent_7d_moving_minutes": total_7d_min,
+            "training_load": load_snapshot,
         },
         "coach_prompt_note": "请再结合跑者主观腿脚酸痛/跟腱膝盖反应与当晚收工时间给出最终排课。",
     }

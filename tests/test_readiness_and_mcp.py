@@ -79,7 +79,7 @@ def test_normalize_activity_summary_computes_pace_and_pause() -> None:
     assert norm["paused_seconds"] == 3600
 
 
-def test_mcp_exposes_exact_7_focused_tools() -> None:
+def test_mcp_exposes_exact_8_focused_tools() -> None:
     tools = asyncio.run(mcp.list_tools())
     names = {t.name for t in tools}
     assert names == {
@@ -88,7 +88,8 @@ def test_mcp_exposes_exact_7_focused_tools() -> None:
         "analyze_run",
         "check_running_readiness",
         "get_recovery_trends",
-        "get_runner_profile",
+        "get_training_load",
+        "get_running_fitness",
         "analyze_fit_file",
     }
 

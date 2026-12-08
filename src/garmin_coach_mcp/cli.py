@@ -43,13 +43,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="Check Personal API key & remote connectivity.")
     p_status.add_argument("--offline", action="store_true", help="Only check local key presence without calling Garmin.")
 
-    p_runs = sub.add_parser("runs", help="List recent runs with deterministic pace & pause metrics.")
+    p_runs = sub.add_parser("runs", help="按条件列出近期活动（默认跑步）。")
     p_runs.add_argument("--days", type=int, default=14)
     p_runs.add_argument("--limit", type=int, default=10)
     p_runs.add_argument("--all-sports", action="store_true")
+    p_runs.add_argument("--sport", default=None, help="running / all / 佳明 typeKey（如 trail_running、cycling）")
+    p_runs.add_argument("--min-km", type=float, default=None)
+    p_runs.add_argument("--max-km", type=float, default=None)
+    p_runs.add_argument("--min-minutes", type=float, default=None)
+    p_runs.add_argument("--max-minutes", type=float, default=None)
+    p_runs.add_argument("--faster-than", default=None, help="配速快于，如 5:00")
+    p_runs.add_argument("--slower-than", default=None, help="配速慢于，如 6:00")
+    p_runs.add_argument("--keyword", default=None)
 
     p_analyze = sub.add_parser("analyze", help="Analyze a run (latest run by default) including .fit stream decoupling.")
     p_analyze.add_argument("activity_id", nargs="?", type=int, default=None)
+    _add_segment_args(p_analyze)
 
     p_ready = sub.add_parser("readiness", help="Evaluate today's running readiness from sleep, HRV, RHR, and Body Battery.")
     p_ready.add_argument("--date", default=None, help="Target date YYYY-MM-DD (defaults to today).")
@@ -59,13 +68,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_trends.add_argument("--days", type=int, default=14)
     p_trends.add_argument("--end-date", default=None)
 
-    sub.add_parser("profile", help="Fetch runner heart rate zones and VO2Max.")
+    sub.add_parser("fitness", aliases=["profile"], help="跑力 VDOT、成绩预测、训练配速 + 佳明 VO2max 与心率区间。")
+
+    p_load = sub.add_parser("load", help="训练负荷：CTL/ATL/TSB、ACWR、周跑量、强度分布（推算）。")
+    p_load.add_argument("--days", type=int, default=42)
+    p_load.add_argument("--end-date", default=None)
 
     p_fit = sub.add_parser("fit", help="Offline analysis of a local .fit or .zip file.")
     p_fit.add_argument("file_path", help="Path to local .fit or .zip file.")
     p_fit.add_argument("--max-hr", type=int, default=None, help="Optional max HR for 5-zone calculation.")
+    _add_segment_args(p_fit)
 
     return parser
+
+
+def _add_segment_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--from-km", type=float, default=None, help="自定义区间起点（km）")
+    p.add_argument("--to-km", type=float, default=None, help="自定义区间终点（km）")
+    p.add_argument("--last-km", type=float, default=None, help="最后 N 公里")
+    p.add_argument("--last-minutes", type=float, default=None, help="最后 N 分钟（有效移动时间）")
+
+
+def _segment_from_args(args: argparse.Namespace) -> dict[str, float | None] | None:
+    spec = {"start_km": args.from_km, "end_km": args.to_km, "last_km": args.last_km, "last_minutes": args.last_minutes}
+    return spec if any(v is not None for v in spec.values()) else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,11 +132,19 @@ def main(argv: list[str] | None = None) -> int:
                 days=args.days,
                 limit=args.limit,
                 include_all_sports=args.all_sports,
+                sport=args.sport,
+                min_distance_km=args.min_km,
+                max_distance_km=args.max_km,
+                min_minutes=args.min_minutes,
+                max_minutes=args.max_minutes,
+                faster_than_pace=args.faster_than,
+                slower_than_pace=args.slower_than,
+                name_keyword=args.keyword,
             )
         )
         return 0
     if args.command == "analyze":
-        _print_json(svc.analyze_run(activity_id=args.activity_id))
+        _print_json(svc.analyze_run(activity_id=args.activity_id, segment=_segment_from_args(args)))
         return 0
     if args.command == "readiness":
         _print_json(
@@ -123,11 +157,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "trends":
         _print_json(svc.get_recovery_trends(days=args.days, end_date=args.end_date))
         return 0
-    if args.command == "profile":
-        _print_json(svc.get_runner_profile())
+    if args.command in {"fitness", "profile"}:
+        _print_json(svc.get_running_fitness())
+        return 0
+    if args.command == "load":
+        _print_json(svc.get_training_load(days=args.days, end_date=args.end_date))
         return 0
     if args.command == "fit":
-        _print_json(svc.analyze_local_fit(args.file_path, max_hr=args.max_hr))
+        _print_json(svc.analyze_local_fit(args.file_path, max_hr=args.max_hr, segment=_segment_from_args(args)))
         return 0
 
     parser.error(f"Unknown command: {args.command}")

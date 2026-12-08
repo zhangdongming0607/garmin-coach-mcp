@@ -26,6 +26,7 @@ from .formatting import (
     speed_to_pace_sec_per_km,
     speed_to_pace_str,
 )
+from .provenance import computed_source
 
 # Slower than 0.8 m/s (~20'50"/km) is treated as stationary / waiting at lights / paused.
 MOVING_SPEED_THRESHOLD_MPS = 0.8
@@ -35,6 +36,28 @@ MAX_SAMPLE_DT_SECONDS = 15.0
 WARMUP_SKIP_SECONDS = 180.0
 MIN_DURATION_FOR_WARMUP_SKIP_SECONDS = 960.0
 MAX_FIT_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MB zip-bomb safety cap
+# Garmin running cadence below this is single-leg (rpm) and is doubled to steps/min.
+SINGLE_LEG_CADENCE_MAX = 130.0
+
+DECOUPLING_MIN_MOVING_SECONDS = 300.0
+DECOUPLING_MIN_HR_SECONDS = 240.0
+DECOUPLING_EXCELLENT_PCT = 3.5
+DECOUPLING_GOOD_PCT = 5.0
+DECOUPLING_MODERATE_PCT = 8.0
+
+MIN_PARTIAL_SPLIT_M = 199.5
+NEGATIVE_SPLIT_SEC_PER_KM = -3.0
+EVEN_SPLIT_SEC_PER_KM = 5.0
+
+# Zone lower bounds as fractions of max HR, used only when Garmin's zone table is unavailable.
+DEFAULT_ZONE_FLOORS_PCT_MAX_HR: tuple[float, ...] = (0.50, 0.60, 0.70, 0.80, 0.90)
+ZONE_NAMES = ("Z1 热身恢复", "Z2 轻松有氧", "Z3 马拉松有氧", "Z4 乳酸阈值", "Z5 无氧极限")
+
+FIT_ANALYSIS_PROVENANCE = computed_source(
+    f"由佳明 .fit 逐秒记录直接计算：速度 ≥ {MOVING_SPEED_THRESHOLD_MPS:g} m/s 且采样间隔 ≤ {MAX_SAMPLE_DT_SECONDS:g}s 记为移动；"
+    "有氧解耦 = 前后半程（速度 ÷ 心率）之差 ÷ 前半程；每公里分段在公里边界线性插值；心率区间用佳明区间表。",
+    doc_anchor="fit-analysis",
+)
 
 
 @dataclass(frozen=True)
@@ -63,12 +86,15 @@ class HrZoneBoundary:
 
 def default_hr_zones(max_hr: int) -> list[HrZoneBoundary]:
     """Standard 5-zone %MaxHR boundaries when device zone table is unavailable."""
+    floors = [int(round(max_hr * pct)) for pct in DEFAULT_ZONE_FLOORS_PCT_MAX_HR]
+    return _zones_from_floors(floors, max_hr)
+
+
+def _zones_from_floors(floors: list[int], max_hr: int) -> list[HrZoneBoundary]:
+    highs = floors[1:] + [max_hr + 30]
     return [
-        HrZoneBoundary(1, "Z1 热身恢复", int(round(max_hr * 0.50)), int(round(max_hr * 0.60))),
-        HrZoneBoundary(2, "Z2 轻松有氧", int(round(max_hr * 0.60)), int(round(max_hr * 0.70))),
-        HrZoneBoundary(3, "Z3 马拉松有氧", int(round(max_hr * 0.70)), int(round(max_hr * 0.80))),
-        HrZoneBoundary(4, "Z4 乳酸阈值", int(round(max_hr * 0.80)), int(round(max_hr * 0.90))),
-        HrZoneBoundary(5, "Z5 无氧极限", int(round(max_hr * 0.90)), max_hr + 30),
+        HrZoneBoundary(i + 1, ZONE_NAMES[i], floors[i], highs[i])
+        for i in range(len(ZONE_NAMES))
     ]
 
 
@@ -101,13 +127,7 @@ def parse_garmin_hr_zones(
         z5 = chosen.get("zone5Floor")
         max_hr = chosen.get("maxHeartRateUsed") or fallback_max_hr or 200
         if all(isinstance(z, (int, float)) and z > 0 for z in (z1, z2, z3, z4, z5)):
-            return [
-                HrZoneBoundary(1, "Z1 热身恢复", int(z1), int(z2)),
-                HrZoneBoundary(2, "Z2 轻松有氧", int(z2), int(z3)),
-                HrZoneBoundary(3, "Z3 马拉松有氧", int(z3), int(z4)),
-                HrZoneBoundary(4, "Z4 乳酸阈值", int(z4), int(z5)),
-                HrZoneBoundary(5, "Z5 无氧极限", int(z5), int(max_hr) + 30),
-            ]
+            return _zones_from_floors([int(z1), int(z2), int(z3), int(z4), int(z5)], int(max_hr))
 
     if fallback_max_hr and fallback_max_hr >= 120:
         return default_hr_zones(fallback_max_hr)
@@ -148,6 +168,7 @@ def parse_fit_stream(
     payload: bytes,
     *,
     hr_zones: list[HrZoneBoundary] | None = None,
+    segment: dict[str, float | None] | None = None,
 ) -> dict[str, Any]:
     """Parse FIT binary/ZIP bytes and return a complete deterministic running analysis."""
     fit_bytes = extract_fit_bytes(payload)
@@ -193,7 +214,7 @@ def parse_fit_stream(
         if isinstance(cad_raw, (int, float)) and cad_raw > 0:
             cad_val = float(cad_raw) + (float(frac_cad) if isinstance(frac_cad, (int, float)) else 0.0)
             # Garmin FIT running cadence is single-leg cycles/min (~80-100 rpm) -> multiply by 2 for spm.
-            if is_running_like and cad_val < 130.0:
+            if is_running_like and cad_val < SINGLE_LEG_CADENCE_MAX:
                 cadence_spm = cad_val * 2.0
             else:
                 cadence_spm = cad_val
@@ -232,11 +253,55 @@ def parse_fit_stream(
             )
         )
 
-    return analyze_samples(
+    result = analyze_samples(
         samples,
         session_meta=session_meta,
         hr_zones=hr_zones,
+        segment=segment,
     )
+    if fit_laps:
+        result["laps"] = summarize_fit_laps(fit_laps, is_running_like=is_running_like)
+    return result
+
+
+MAX_LAPS_RETURNED = 60
+
+
+def summarize_fit_laps(fit_laps: list[dict[str, Any]], *, is_running_like: bool = True) -> dict[str, Any]:
+    """Compact table of device laps (auto-lap, manual lap button, or structured-workout steps)."""
+    rows: list[dict[str, Any]] = []
+    for idx, lap in enumerate(fit_laps, start=1):
+        dist = lap.get("total_distance")
+        timer = lap.get("total_timer_time")
+        speed = lap.get("enhanced_avg_speed") or lap.get("avg_speed")
+        if not speed and isinstance(dist, (int, float)) and isinstance(timer, (int, float)) and timer > 0:
+            speed = float(dist) / float(timer)
+        cad = lap.get("avg_running_cadence") or lap.get("avg_cadence")
+        if isinstance(cad, (int, float)):
+            frac = lap.get("avg_fractional_cadence")
+            cad = float(cad) + (float(frac) if isinstance(frac, (int, float)) else 0.0)
+            if is_running_like and cad < SINGLE_LEG_CADENCE_MAX:
+                cad *= 2.0
+        rows.append(
+            {
+                "lap": idx,
+                "distance_km": meters_to_km(dist),
+                "timer": format_duration_hms(timer),
+                "pace": speed_to_pace_str(speed),
+                "avg_hr": safe_round(lap.get("avg_heart_rate"), 0),
+                "max_hr": safe_round(lap.get("max_heart_rate"), 0),
+                "avg_cadence_spm": safe_round(cad, 0),
+                "ascent_m": safe_round(lap.get("total_ascent"), 0),
+                "intensity": str(lap.get("intensity")) if lap.get("intensity") is not None else None,
+                "trigger": str(lap.get("lap_trigger")) if lap.get("lap_trigger") is not None else None,
+            }
+        )
+    return {
+        "count": len(rows),
+        "truncated": len(rows) > MAX_LAPS_RETURNED,
+        "items": rows[:MAX_LAPS_RETURNED],
+        "note": "手表记录的分圈（自动分圈/手动按圈/结构化课表步骤），字段取自 .fit lap 消息。",
+    }
 
 
 def analyze_samples(
@@ -244,6 +309,7 @@ def analyze_samples(
     *,
     session_meta: dict[str, Any] | None = None,
     hr_zones: list[HrZoneBoundary] | None = None,
+    segment: dict[str, float | None] | None = None,
 ) -> dict[str, Any]:
     """Deterministically analyze ordered FIT SamplePoints."""
     meta = session_meta or {}
@@ -331,6 +397,12 @@ def analyze_samples(
     active_zones = hr_zones or (default_hr_zones(max_hr) if max_hr >= 120 else [])
     zone_breakdown = _compute_hr_zone_distribution(moving_intervals, active_zones)
 
+    segment_result = (
+        compute_segment(ordered, segment, whole_pace_s=speed_to_pace_sec_per_km(moving_avg_speed), whole_hr=avg_moving_hr)
+        if segment and any(v is not None for v in segment.values())
+        else None
+    )
+
     return {
         "sample_count": len(ordered),
         "distance_km": meters_to_km(effective_distance_m),
@@ -365,6 +437,106 @@ def analyze_samples(
         "split_consistency": split_consistency,
         "km_splits": km_splits,
         "hr_zones": zone_breakdown,
+        **({"segment": segment_result} if segment_result is not None else {}),
+        "provenance": FIT_ANALYSIS_PROVENANCE,
+    }
+
+
+def _moving_steps(ordered: list[SamplePoint]) -> list[dict[str, Any]]:
+    """Per-interval moving steps with cumulative distance (m) and cumulative moving time (s)."""
+    steps: list[dict[str, Any]] = []
+    cum_dist = 0.0
+    cum_mov = 0.0
+    for prev, curr in zip(ordered, ordered[1:]):
+        raw_dt = (curr.timestamp - prev.timestamp).total_seconds()
+        if raw_dt <= 0:
+            continue
+        dd = 0.0
+        if curr.distance_m is not None and prev.distance_m is not None and curr.distance_m >= prev.distance_m:
+            dd = curr.distance_m - prev.distance_m
+        spd = curr.speed_mps
+        if spd is None and raw_dt <= MAX_SAMPLE_DT_SECONDS:
+            spd = dd / raw_dt
+        cum_dist += dd
+        moving = spd is not None and spd >= MOVING_SPEED_THRESHOLD_MPS and raw_dt <= MAX_SAMPLE_DT_SECONDS
+        if moving:
+            cum_mov += raw_dt
+        steps.append(
+            {
+                "moving": moving,
+                "dt": raw_dt if moving else 0.0,
+                "dd": dd,
+                "hr": curr.heart_rate,
+                "cad": curr.cadence_spm,
+                "dist_end": cum_dist,
+                "mov_end": cum_mov,
+            }
+        )
+    return steps
+
+
+def compute_segment(
+    ordered: list[SamplePoint],
+    spec: dict[str, float | None],
+    *,
+    whole_pace_s: float | None = None,
+    whole_hr: float | None = None,
+) -> dict[str, Any]:
+    """Analyze a custom window of the run (distance or moving-time based).
+
+    spec keys (first match wins): last_km, last_minutes, or start_km / end_km.
+    """
+    steps = _moving_steps(ordered)
+    if not steps:
+        return {"available": False, "reason": "样本不足。"}
+    total_dist = steps[-1]["dist_end"]
+    total_mov = steps[-1]["mov_end"]
+
+    last_km = spec.get("last_km")
+    last_min = spec.get("last_minutes")
+    if last_km:
+        lo, hi, mode = max(0.0, total_dist - float(last_km) * 1000.0), total_dist, "distance"
+        label = f"最后 {last_km:g} km"
+    elif last_min:
+        lo, hi, mode = max(0.0, total_mov - float(last_min) * 60.0), total_mov, "time"
+        label = f"最后 {last_min:g} 分钟（按有效移动时间）"
+    else:
+        start_km = float(spec.get("start_km") or 0.0)
+        end_km = spec.get("end_km")
+        lo = start_km * 1000.0
+        hi = float(end_km) * 1000.0 if end_km is not None else total_dist
+        mode = "distance"
+        label = f"第 {start_km:g}–{(hi / 1000.0):g} km"
+    if hi <= lo:
+        return {"available": False, "reason": f"区间无效：{label}（全程 {round(total_dist / 1000.0, 2)} km）。"}
+
+    key = "dist_end" if mode == "distance" else "mov_end"
+    sel = [s for s in steps if lo < s[key] <= hi]
+    mov_s = sum(s["dt"] for s in sel)
+    dist_m = sum(s["dd"] for s in sel)
+    stopped_s = sum(1 for s in sel if not s["moving"])
+    hr_pairs = [(float(s["hr"]), s["dt"]) for s in sel if s["moving"] and s["hr"]]
+    cad_pairs = [(float(s["cad"]), s["dt"]) for s in sel if s["moving"] and s["cad"]]
+    if mov_s <= 0 or dist_m <= 0:
+        return {"available": False, "reason": f"{label} 内没有有效移动数据。"}
+
+    pace_s = mov_s / (dist_m / 1000.0)
+    avg_hr = _weighted_mean(hr_pairs)
+    return {
+        "available": True,
+        "label": label,
+        "distance_km": round(dist_m / 1000.0, 2),
+        "moving_hms": format_duration_hms(mov_s),
+        "moving_pace": pace_sec_to_str(pace_s),
+        "avg_hr": safe_round(avg_hr, 0),
+        "max_hr": max((int(s["hr"]) for s in sel if s["hr"]), default=None),
+        "avg_cadence_spm": safe_round(_weighted_mean(cad_pairs), 0),
+        "stopped_samples": stopped_s,
+        "vs_whole_run": {
+            "pace_delta_sec_per_km": safe_round(pace_s - whole_pace_s, 0) if whole_pace_s else None,
+            "hr_delta_bpm": safe_round(avg_hr - whole_hr, 0) if (avg_hr is not None and whole_hr) else None,
+            "note": "配速差为正=比全程慢；心率差为正=比全程高。",
+        },
     }
 
 
@@ -382,7 +554,7 @@ def _compute_aerobic_decoupling(
     total_moving_seconds: float,
 ) -> dict[str, Any]:
     """Compute first-half vs second-half Efficiency Factor (Speed / HR) decoupling %."""
-    if total_moving_seconds < 300.0:
+    if total_moving_seconds < DECOUPLING_MIN_MOVING_SECONDS:
         return {
             "available": False,
             "reason": "有效连续移动时长不足 5 分钟，不计算有氧解耦率。",
@@ -399,7 +571,7 @@ def _compute_aerobic_decoupling(
         if cum_t > start_offset and hr is not None and hr > 40
     ]
     effective_span = sum(dt for dt, _, _, _ in valid)
-    if effective_span < 240.0:
+    if effective_span < DECOUPLING_MIN_HR_SECONDS:
         return {
             "available": False,
             "reason": "带有效心率的移动采样不足 4 分钟，无法可靠计算心率漂移。",
@@ -442,19 +614,7 @@ def _compute_aerobic_decoupling(
     ef1 = spd1 / hr1
     ef2 = spd2 / hr2
     decoupling_pct = ((ef1 - ef2) / ef1) * 100.0
-
-    if decoupling_pct < 3.5:
-        grade = "excellent"
-        verdict = "有氧极稳（心率漂移 < 3.5%，当前配速完全在有氧舒适区内）"
-    elif decoupling_pct <= 5.0:
-        grade = "good"
-        verdict = "有氧达标（心率漂移在 5% 黄金阈值内，耐力底座扎实）"
-    elif decoupling_pct <= 8.0:
-        grade = "moderate_drift"
-        verdict = "轻中度心率漂移（5%–8%，后半程心率相对配速上升，注意补水散热或略降配速）"
-    else:
-        grade = "high_drift"
-        verdict = "明显心率漂移（> 8%，当前配速或时长超出当日有氧恢复状态）"
+    grade, verdict = grade_decoupling(decoupling_pct)
 
     return {
         "available": True,
@@ -467,6 +627,28 @@ def _compute_aerobic_decoupling(
         "grade": grade,
         "verdict": verdict,
     }
+
+
+def grade_decoupling(decoupling_pct: float) -> tuple[str, str]:
+    if decoupling_pct < DECOUPLING_EXCELLENT_PCT:
+        return "excellent", f"有氧极稳（心率漂移 < {DECOUPLING_EXCELLENT_PCT:g}%，当前配速完全在有氧舒适区内）"
+    if decoupling_pct <= DECOUPLING_GOOD_PCT:
+        return "good", f"有氧达标（心率漂移在 {DECOUPLING_GOOD_PCT:g}% 黄金阈值内，耐力底座扎实）"
+    if decoupling_pct <= DECOUPLING_MODERATE_PCT:
+        return "moderate_drift", (
+            f"轻中度心率漂移（{DECOUPLING_GOOD_PCT:g}%–{DECOUPLING_MODERATE_PCT:g}%，"
+            "后半程心率相对配速上升，注意补水散热或略降配速）"
+        )
+    return "high_drift", f"明显心率漂移（> {DECOUPLING_MODERATE_PCT:g}%，当前配速或时长超出当日有氧恢复状态）"
+
+
+def classify_pacing(second_vs_first_half_sec_per_km: float) -> str:
+    delta = second_vs_first_half_sec_per_km
+    if delta < NEGATIVE_SPLIT_SEC_PER_KM:
+        return "negative_split"
+    if abs(delta) <= EVEN_SPLIT_SEC_PER_KM:
+        return "even_split"
+    return "positive_split_slowdown"
 
 
 def _compute_km_splits(
@@ -582,7 +764,7 @@ def _compute_km_splits(
                     bucket_cad_w += rem_dt
             bucket_dist_m += rem_dd
 
-    if bucket_dist_m >= 199.5 and bucket_moving_s > 0:
+    if bucket_dist_m >= MIN_PARTIAL_SPLIT_M and bucket_moving_s > 0:
         flush_split(bucket_dist_m, is_partial=True)
 
     full_paces = [
@@ -605,11 +787,7 @@ def _compute_km_splits(
             "slowest_km_pace": pace_sec_to_str(max(full_paces)),
             "pace_cv_pct": safe_round(cv_pct, 2),
             "second_vs_first_half_sec_per_km": safe_round(delta_sec, 1),
-            "pacing_pattern": (
-                "negative_split"
-                if delta_sec < -3.0
-                else ("even_split" if abs(delta_sec) <= 5.0 else "positive_split_slowdown")
-            ),
+            "pacing_pattern": classify_pacing(delta_sec),
         }
 
     return splits, consistency

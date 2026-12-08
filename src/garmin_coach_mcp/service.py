@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+import os
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from garmin_personal_api import GarminPersonalApiError
 
@@ -13,7 +15,21 @@ from .domain.fit_analysis import (
     parse_fit_stream,
     parse_garmin_hr_zones,
 )
+from .config import normalize_region
+from .domain.activity_filters import filter_activities
+from .domain.cycle import summarize_menstrual_cycle
+from .domain.recovery_time import estimate_recovery_time
 from .domain.formatting import safe_round
+from .domain.fitness import estimate_running_fitness
+from .domain.physiology import resolve_physiology
+from .domain.provenance import garmin_source
+from .domain.training_load import (
+    TRIMP_PROVENANCE,
+    build_daily_load_series,
+    compute_load_metrics,
+    intensity_distribution,
+    weekly_summaries,
+)
 from .domain.readiness import (
     evaluate_readiness,
     extract_daily_rhr_and_stress,
@@ -26,10 +42,51 @@ from .domain.readiness import (
 from .gateway import GarminPersonalGateway
 
 
+def _athlete_today() -> date:
+    """'Today' in the athlete's time zone, not the machine's.
+
+    GARMIN_TIMEZONE (IANA name) wins; otherwise cn region defaults to Asia/Shanghai, and the
+    international region falls back to the machine's local date.
+    """
+    tz_name = os.environ.get("GARMIN_TIMEZONE", "").strip()
+    if not tz_name and normalize_region(os.environ.get("GARMIN_REGION")) == "cn":
+        tz_name = "Asia/Shanghai"
+    if tz_name:
+        try:
+            return datetime.now(ZoneInfo(tz_name)).date()
+        except ZoneInfoNotFoundError:
+            pass
+    return date.today()
+
+
 def _parse_iso_date(raw: str | None) -> date:
     if not raw or not raw.strip():
-        return date.today()
+        return _athlete_today()
     return date.fromisoformat(raw.strip())
+
+
+LOAD_HISTORY_EXTRA_DAYS = 90
+ACTIVITY_PAGE_SIZE = 100
+MAX_ACTIVITY_PAGES = 10
+
+
+def _extract_vo2max_series(vo2_raw: Any) -> list[dict[str, Any]]:
+    """Compact daily running VO2max series from Garmin maxmet payload (ascending)."""
+    series: list[dict[str, Any]] = []
+    if isinstance(vo2_raw, list):
+        for entry in vo2_raw:
+            if not isinstance(entry, dict):
+                continue
+            for bucket_key in ("running", "generic"):
+                bucket = entry.get(bucket_key)
+                if isinstance(bucket, dict):
+                    val = bucket.get("vo2MaxPreciseValue") or bucket.get("vo2MaxValue")
+                    if isinstance(val, (int, float)):
+                        ds = bucket.get("calendarDate") or entry.get("calendarDate")
+                        series.append({"date": ds, "vo2max": safe_round(val, 1)})
+                        break
+    series.sort(key=lambda r: str(r.get("date") or ""))
+    return series
 
 
 class GarminCoachService:
@@ -41,6 +98,160 @@ class GarminCoachService:
     def auth_status(self, *, verify_remote: bool = True) -> dict[str, Any]:
         return self.gateway.auth_diagnostics(verify_remote=verify_remote)
 
+    # ------------------------------------------------------------------ helpers
+
+    def _fetch_activities(self, start_d: date, end_d: date) -> list[dict[str, Any]]:
+        """Fetch and normalize ALL activities (every sport) in an inclusive date window."""
+
+        def _run(client: Any) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for page in range(MAX_ACTIVITY_PAGES):
+                raw = client.search_activities(
+                    start=page * ACTIVITY_PAGE_SIZE,
+                    limit=ACTIVITY_PAGE_SIZE,
+                    start_date=start_d,
+                    end_date=end_d,
+                )
+                items = raw if isinstance(raw, list) else []
+                out.extend(normalize_activity_summary(x) for x in items if isinstance(x, dict))
+                if len(items) < ACTIVITY_PAGE_SIZE:
+                    break
+            return out
+
+        acts = self.gateway.call(_run)
+        seen: set[Any] = set()
+        unique: list[dict[str, Any]] = []
+        for a in acts:
+            key = a.get("activity_id") or (a.get("start_time_local"), a.get("distance_km"))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(a)
+        return sorted(unique, key=lambda a: str(a.get("start_time_local") or ""))
+
+    def _training_context(self, end_d: date, report_days: int) -> dict[str, Any]:
+        """Shared fetch for load / fitness / readiness: activities + physiology anchors."""
+        history_start = end_d - timedelta(days=report_days + LOAD_HISTORY_EXTRA_DAYS - 1)
+        activities = self._fetch_activities(history_start, end_d)
+
+        def _fetch(client: Any) -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            for key, fn in (
+                ("zones", lambda: client.get_heart_rate_zones()),
+                ("profile", lambda: client.get_user_profile_settings()),
+                ("daily", lambda: client.get_daily_summaries(end_d - timedelta(days=14), end_d)),
+            ):
+                try:
+                    out[key] = fn()
+                except GarminPersonalApiError as exc:
+                    out[f"{key}_error"] = str(exc)
+            return out
+
+        bundle = self.gateway.call(_fetch)
+        physio = resolve_physiology(
+            zones_raw=bundle.get("zones"),
+            profile_raw=bundle.get("profile"),
+            daily_rows=extract_daily_rhr_and_stress(bundle.get("daily")),
+            activities=activities,
+        )
+        daily = build_daily_load_series(
+            activities,
+            start=history_start,
+            end=end_d,
+            rest_hr=physio["rest_hr"],
+            max_hr=physio["max_hr"],
+            sex=physio["sex"],
+        )
+        return {"activities": activities, "physiology": physio, "daily": daily, "zones_raw": bundle.get("zones")}
+
+    @staticmethod
+    def _physiology_public(physio: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "max_hr_bpm": int(physio["max_hr"]),
+            "max_hr_source": physio["max_hr_source"],
+            "resting_hr_bpm": round(physio["rest_hr"], 1),
+            "resting_hr_source": physio["rest_hr_source"],
+            "sex_for_trimp": physio["sex"],
+        }
+
+    # ------------------------------------------------------------------ use cases
+
+    def get_training_load(self, *, days: int = 42, end_date: str | None = None) -> dict[str, Any]:
+        """Derived training load: CTL/ATL/TSB, ACWR, monotony, weekly volume, intensity mix."""
+        days = max(7, min(days, 120))
+        end_d = _parse_iso_date(end_date)
+        ctx = self._training_context(end_d, days)
+        daily = ctx["daily"]
+        metrics = compute_load_metrics(daily, report_days=days)
+
+        window_start = (end_d - timedelta(days=days - 1)).isoformat()
+        window_acts = [a for a in ctx["activities"] if str(a.get("start_time_local") or "")[:10] >= window_start]
+        garmin_sessions = sum(1 for a in window_acts if isinstance(a.get("training_load"), (int, float)))
+        garmin_load_total = round(sum(float(a.get("training_load") or 0.0) for a in window_acts), 0)
+
+        # Keep the series compact: weekly table + last 14 days of daily PMC values.
+        series = metrics.pop("series", []) if metrics.get("available") else []
+        return {
+            "as_of": end_d.isoformat(),
+            "window": {"start_date": window_start, "end_date": end_d.isoformat(), "days": days},
+            "load_model": metrics,
+            "weekly": weekly_summaries(daily, weeks=max(1, min(12, (days + 6) // 7))),
+            "last_14_days": series[-14:],
+            "intensity_distribution": intensity_distribution(window_acts, zone_floors=ctx["physiology"]["zone_floors"]),
+            "garmin_activity_training_load": {
+                "sessions_with_value": garmin_sessions,
+                "total_in_window": garmin_load_total if garmin_sessions else None,
+                "provenance": garmin_source("activityTrainingLoad"),
+                "note": "佳明单次活动自带的训练负荷（EPOC），仅做加总参考；PMC 模型统一使用 TRIMP 以保证口径一致。",
+            },
+            "physiology_used": self._physiology_public(ctx["physiology"]),
+            "provenance": TRIMP_PROVENANCE,
+        }
+
+    def get_running_fitness(self, *, end_date: str | None = None) -> dict[str, Any]:
+        """跑力 (derived VDOT), race predictions, training paces + Garmin VO2max & HR zones."""
+        end_d = _parse_iso_date(end_date)
+        ctx = self._training_context(end_d, 60)
+        physio = ctx["physiology"]
+
+        def _fetch_vo2(client: Any) -> Any:
+            try:
+                return client.get_daily_vo2_max(end_d - timedelta(days=89), end_d, sport=["running"])
+            except GarminPersonalApiError:
+                return None
+
+        vo2_series = _extract_vo2max_series(self.gateway.call(_fetch_vo2))
+        garmin_vo2: dict[str, Any] = {"available": False}
+        if vo2_series:
+            latest = vo2_series[-1]
+            oldest = vo2_series[0]
+            garmin_vo2 = {
+                "available": True,
+                "latest": latest["vo2max"],
+                "latest_date": latest.get("date"),
+                "change_90d": safe_round((latest["vo2max"] or 0) - (oldest["vo2max"] or 0), 1),
+                "provenance": garmin_source("maxmet vo2MaxPreciseValue"),
+            }
+
+        fitness = estimate_running_fitness(ctx["activities"], max_hr=physio["max_hr"], as_of=end_d)
+        zone_entry = ctx["zones_raw"]
+        return {
+            "as_of": end_d.isoformat(),
+            "running_fitness": fitness,
+            "garmin_vo2max": garmin_vo2,
+            "heart_rate": {
+                **self._physiology_public(physio),
+                "lactate_threshold_hr_bpm": physio.get("lactate_threshold_hr"),
+                "zone_method": physio.get("zone_method"),
+                "zones": [
+                    {"zone": z.zone, "name": z.name, "low_bpm": z.low_bpm, "high_bpm": z.high_bpm if z.zone < 5 else None}
+                    for z in physio["zones"]
+                ],
+                "provenance": garmin_source("heartRateZones/v2") if zone_entry else {"source": "default"},
+            },
+            "region": self.gateway.config.region,
+        }
+
     def list_recent_runs(
         self,
         *,
@@ -48,40 +259,54 @@ class GarminCoachService:
         limit: int = 10,
         include_all_sports: bool = False,
         end_date: date | None = None,
+        sport: str | None = None,
+        min_distance_km: float | None = None,
+        max_distance_km: float | None = None,
+        min_minutes: float | None = None,
+        max_minutes: float | None = None,
+        faster_than_pace: str | None = None,
+        slower_than_pace: str | None = None,
+        name_keyword: str | None = None,
     ) -> dict[str, Any]:
-        days = max(1, min(days, 180))
+        days = max(1, min(days, 365))
         limit = max(1, min(limit, 50))
-        end_d = end_date or date.today()
+        end_d = end_date or _athlete_today()
         start_d = end_d - timedelta(days=days - 1)
 
-        # Fetch slightly larger page when filtering to running so multi-sport accounts don't miss runs.
-        fetch_limit = limit if include_all_sports else min(100, max(30, limit * 3))
-        raw_list = self.gateway.call(
-            lambda c: c.search_activities(
-                start=0,
-                limit=fetch_limit,
-                start_date=start_d,
-                end_date=end_d,
-            )
+        all_acts = self._fetch_activities(start_d, end_d)
+        matches, applied = filter_activities(
+            all_acts,
+            sport=sport or ("all" if include_all_sports else "running"),
+            min_distance_km=min_distance_km,
+            max_distance_km=max_distance_km,
+            min_minutes=min_minutes,
+            max_minutes=max_minutes,
+            faster_than_pace=faster_than_pace,
+            slower_than_pace=slower_than_pace,
+            name_keyword=name_keyword,
         )
-        items = raw_list if isinstance(raw_list, list) else []
-        normalized = [normalize_activity_summary(x) for x in items if isinstance(x, dict)]
-        if not include_all_sports:
-            normalized = [x for x in normalized if x.get("is_running")]
-        selected = normalized[:limit]
+        matches.sort(key=lambda a: str(a.get("start_time_local") or ""), reverse=True)
+        selected = [{k: v for k, v in a.items() if k != "hr_time_in_zone_s"} for a in matches[:limit]]
 
-        total_km = round(sum(float(x.get("distance_km") or 0.0) for x in selected), 2)
-        total_min = int(round(sum(float(x.get("moving_seconds") or 0) for x in selected) / 60.0))
+        total_km = round(sum(float(x.get("distance_km") or 0.0) for x in matches), 2)
+        total_min = int(round(sum(float(x.get("moving_seconds") or 0) for x in matches) / 60.0))
 
         return {
             "window": {"start_date": start_d.isoformat(), "end_date": end_d.isoformat(), "days": days},
+            "filters": applied,
+            "matched_count": len(matches),
             "count": len(selected),
             "total_distance_km": total_km,
             "total_moving_minutes": total_min,
             "activities": selected,
         }
 
-    def analyze_run(self, *, activity_id: int | None = None) -> dict[str, Any]:
+    def analyze_run(
+        self,
+        *,
+        activity_id: int | None = None,
+        segment: dict[str, float | None] | None = None,
+    ) -> dict[str, Any]:
         target_id = activity_id
         if target_id is None:
             recent = self.list_recent_runs(days=60, limit=1, include_all_sports=False)
@@ -118,7 +343,7 @@ class GarminCoachService:
             "summary": summary,
         }
         if fit_zip:
-            result["fit_stream_analysis"] = parse_fit_stream(fit_zip, hr_zones=zones)
+            result["fit_stream_analysis"] = parse_fit_stream(fit_zip, hr_zones=zones, segment=segment)
         else:
             result["fit_stream_analysis"] = None
             result["fit_download_warning"] = fit_err or "未能下载原始 .fit 文件，仅返回活动摘要。"
@@ -160,6 +385,12 @@ class GarminCoachService:
             return out
 
         bundle = self.gateway.call(_fetch_all)
+        try:
+            load_ctx = self._training_context(end_d, 28)
+            load_metrics = compute_load_metrics(load_ctx["daily"], report_days=1)
+            load_metrics.pop("series", None)
+        except GarminPersonalApiError:
+            load_metrics = None
         sleep = normalize_sleep(bundle.get("sleep"))
         today_hrv = normalize_hrv_day(bundle.get("hrv_today"))
         hrv_history = extract_hrv_list(bundle.get("hrv_range"))
@@ -175,7 +406,7 @@ class GarminCoachService:
             if isinstance(x, dict) and (n := normalize_activity_summary(x)).get("is_running")
         ]
 
-        return evaluate_readiness(
+        verdict = evaluate_readiness(
             target_date=end_d.isoformat(),
             sleep=sleep,
             today_hrv=today_hrv,
@@ -183,7 +414,17 @@ class GarminCoachService:
             daily_history=daily_history,
             body_battery_today=bb_today,
             recent_runs_7d=runs_7d,
+            training_load=load_metrics,
         )
+        if end_d == _athlete_today():
+            verdict["recovery_time"] = estimate_recovery_time(
+                now_utc=datetime.now(timezone.utc).replace(tzinfo=None),
+                activities=load_ctx["activities"] if load_metrics is not None else runs_7d,
+                ctl_end_of_day=(load_metrics or {}).get("fitness_ctl"),
+                atl_end_of_day=(load_metrics or {}).get("fatigue_atl"),
+                readiness_signal=verdict.get("signal"),
+            )
+        return verdict
 
     def get_recovery_trends(
         self,
@@ -217,7 +458,15 @@ class GarminCoachService:
                 if (n := normalize_sleep(x)) is not None
             ],
         )
-        runs_summary = self.list_recent_runs(days=days, limit=50, include_all_sports=False, end_date=end_d)
+        runs = [a for a in self._fetch_activities(start_d, end_d) if a.get("is_running")]
+
+        def _fetch_cycle(client: Any) -> Any:
+            try:
+                return client.get_menstrual_cycle_summary(end_d)
+            except GarminPersonalApiError:
+                return None
+
+        cycle = summarize_menstrual_cycle(self.gateway.call(_fetch_cycle))
 
         by_date: dict[str, dict[str, Any]] = {}
         cursor = start_d
@@ -248,7 +497,7 @@ class GarminCoachService:
             if ds in by_date:
                 by_date[ds]["sleep_hours"] = s.get("sleep_hours")
                 by_date[ds]["sleep_score"] = s.get("sleep_score")
-        for act in runs_summary.get("activities") or []:
+        for act in runs:
             ds = str(act.get("start_time_local") or "")[:10]
             if ds in by_date:
                 by_date[ds]["run_km"] = round(
@@ -256,84 +505,26 @@ class GarminCoachService:
                     2,
                 )
 
-        return {
+        out: dict[str, Any] = {
             "window": {"start_date": start_d.isoformat(), "end_date": end_d.isoformat(), "days": days},
-            "total_run_km": runs_summary["total_distance_km"],
-            "run_sessions": runs_summary["count"],
+            "total_run_km": round(sum(float(a.get("distance_km") or 0.0) for a in runs), 2),
+            "run_sessions": len(runs),
             "daily": list(by_date.values()),
         }
-
-    def get_runner_profile(self) -> dict[str, Any]:
-        today = date.today()
-        start_d = today - timedelta(days=27)
-
-        def _fetch(client: Any) -> tuple[Any, Any, Any]:
-            profile = client.get_user_profile_settings()
-            try:
-                zones = client.get_heart_rate_zones()
-            except GarminPersonalApiError:
-                zones = None
-            try:
-                vo2 = client.get_daily_vo2_max(start_d, today, sport="running")
-            except GarminPersonalApiError:
-                vo2 = None
-            return profile, zones, vo2
-
-        profile_raw, zones_raw, vo2_raw = self.gateway.call(_fetch)
-        parsed_zones = parse_garmin_hr_zones(zones_raw)
-
-        latest_vo2: float | None = None
-        if isinstance(vo2_raw, list):
-            for entry in reversed(vo2_raw):
-                if not isinstance(entry, dict):
-                    continue
-                for bucket_key in ("running", "generic"):
-                    bucket = entry.get(bucket_key)
-                    if isinstance(bucket, dict):
-                        val = bucket.get("vo2MaxPreciseValue") or bucket.get("vo2MaxValue")
-                        if isinstance(val, (int, float)):
-                            latest_vo2 = safe_round(val, 1)
-                            break
-                if latest_vo2 is not None:
-                    break
-
-        raw_zone_entry: dict[str, Any] = {}
-        if isinstance(zones_raw, list):
-            raw_zone_entry = next(
-                (x for x in zones_raw if isinstance(x, dict) and str(x.get("sport") or "").upper() == "RUNNING"),
-                zones_raw[0] if zones_raw and isinstance(zones_raw[0], dict) else {},
-            )
-        elif isinstance(zones_raw, dict):
-            raw_zone_entry = zones_raw
-
-        return {
-            "region": self.gateway.config.region,
-            "measurement_system": profile_raw.get("measurementSystem") if isinstance(profile_raw, dict) else None,
-            "latest_running_vo2max": latest_vo2,
-            "max_hr_bpm": raw_zone_entry.get("maxHeartRateUsed"),
-            "lactate_threshold_hr_bpm": raw_zone_entry.get("lactateThresholdHeartRateUsed"),
-            "resting_hr_configured_bpm": raw_zone_entry.get("restingHeartRateUsed"),
-            "hr_zone_method": raw_zone_entry.get("trainingMethod"),
-            "hr_zones": [
-                {
-                    "zone": z.zone,
-                    "name": z.name,
-                    "low_bpm": z.low_bpm,
-                    "high_bpm": z.high_bpm if z.zone < 5 else None,
-                }
-                for z in parsed_zones
-            ],
-        }
+        if cycle.get("available"):
+            out["menstrual_cycle"] = cycle
+        return out
 
     def analyze_local_fit(
         self,
         file_path: str,
         *,
         max_hr: int | None = None,
+        segment: dict[str, float | None] | None = None,
     ) -> dict[str, Any]:
         fit_bytes = load_fit_bytes_from_path(file_path)
         zones = default_hr_zones(max_hr) if (max_hr and max_hr >= 120) else None
         return {
             "file_path": file_path,
-            "fit_stream_analysis": parse_fit_stream(fit_bytes, hr_zones=zones),
+            "fit_stream_analysis": parse_fit_stream(fit_bytes, hr_zones=zones, segment=segment),
         }

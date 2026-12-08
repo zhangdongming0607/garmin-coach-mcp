@@ -1,4 +1,4 @@
-"""MCP server exposing 7 high-signal, deterministic Garmin running coach tools."""
+"""MCP server exposing 8 high-signal, deterministic Garmin running coach tools."""
 
 from __future__ import annotations
 
@@ -17,6 +17,11 @@ garmin-coach-mcp 是基于佳明官方 Personal API（支持中国区 garmin.cn 
 1. 所有配速、心率漂移（有氧解耦率 Pa:Hr %）、停顿剔除、HRV/静息心率基线偏离均已由 Python 确定性算好，请直接引用返回数字，切勿心算篡改。
 2. 分析单次跑步优先调用 `analyze_run`（自动下载 .fit 逐秒计算有效运动配速与前后半程心率漂移）。
 3. 判断“今天适不适合跑 / 怎么排课”优先调用 `check_running_readiness`，并结合跑者主观腿脚体感与作息给出建议。
+4. 训练负荷用 `get_training_load`，跑力/成绩预测/训练配速用 `get_running_fitness`。
+5. 来源标注：字段 provenance.source = "garmin" 表示佳明官方原样数据；"computed" 表示对佳明原始数据的精确计算
+   （如 .fit 逐秒停顿剔除、心率漂移，可复核、不是估算）；"derived" 表示本工具用公开模型推算佳明未开放的指标。
+   向用户引用推算值（准备度分、训练负荷、跑力 VDOT、成绩预测、恢复时间）时必须说明“推算值”，不要说成佳明手表上的数；
+   用户问“这个数怎么来的”时，引用 provenance.method，完整公式与参数见 provenance.doc 指向的文档。
 """
 
 mcp = MCPServer(
@@ -80,38 +85,79 @@ def garmin_auth_status(verify_remote: bool = True) -> dict[str, Any]:
 
 @mcp.tool(
     name="list_recent_runs",
-    description="获取近期跑步记录列表（含确定性计算的每公里有效配速、停顿时间、平均/最大心率、步频、训练效果与跑量汇总）。",
+    description=(
+        "按条件查询近期活动（默认只看跑步，最多回溯 365 天）：可按运动类型（running/all/佳明 typeKey 如 trail_running、cycling）、"
+        "距离、移动时长、配速区间（如 faster_than_pace='5:00'）、名称关键字筛选。返回确定性计算的移动配速、停顿时长、"
+        "心率、步频、训练效果与匹配活动的汇总跑量。"
+    ),
 )
 @_safe_tool
 def list_recent_runs(
     days: int = 14,
     limit: int = 10,
     include_all_sports: bool = False,
+    sport: str | None = None,
+    min_distance_km: float | None = None,
+    max_distance_km: float | None = None,
+    min_minutes: float | None = None,
+    max_minutes: float | None = None,
+    faster_than_pace: str | None = None,
+    slower_than_pace: str | None = None,
+    name_keyword: str | None = None,
 ) -> dict[str, Any]:
     return GarminCoachService().list_recent_runs(
         days=days,
         limit=limit,
         include_all_sports=include_all_sports,
+        sport=sport,
+        min_distance_km=min_distance_km,
+        max_distance_km=max_distance_km,
+        min_minutes=min_minutes,
+        max_minutes=max_minutes,
+        faster_than_pace=faster_than_pace,
+        slower_than_pace=slower_than_pace,
+        name_keyword=name_keyword,
     )
+
+
+def _segment_spec(
+    segment_start_km: float | None,
+    segment_end_km: float | None,
+    last_km: float | None,
+    last_minutes: float | None,
+) -> dict[str, float | None] | None:
+    spec = {"start_km": segment_start_km, "end_km": segment_end_km, "last_km": last_km, "last_minutes": last_minutes}
+    return spec if any(v is not None for v in spec.values()) else None
 
 
 @mcp.tool(
     name="analyze_run",
     description=(
         "深度拆解一次跑步（不传 activity_id 默认分析最新一次跑步）：自动下载原始 .fit 逐秒计算真实移动配速、"
-        "停顿剔除、前后半程心率漂移（有氧解耦率 Pa:Hr %）、每公里分段掉速、心率区间占比与步频/步幅/触地动力学。"
+        "停顿剔除、前后半程心率漂移（有氧解耦率 Pa:Hr %）、每公里分段、手表分圈（自动/手动/课表步骤）、"
+        "心率区间占比与跑姿。可选自定义区间：segment_start_km/segment_end_km（如第 5–8 km）、last_km（最后 N 公里）、"
+        "last_minutes（最后 N 分钟），返回该区间配速/心率及与全程的差值。"
     ),
 )
 @_safe_tool
-def analyze_run(activity_id: int | None = None) -> dict[str, Any]:
-    return GarminCoachService().analyze_run(activity_id=activity_id)
+def analyze_run(
+    activity_id: int | None = None,
+    segment_start_km: float | None = None,
+    segment_end_km: float | None = None,
+    last_km: float | None = None,
+    last_minutes: float | None = None,
+) -> dict[str, Any]:
+    return GarminCoachService().analyze_run(
+        activity_id=activity_id,
+        segment=_segment_spec(segment_start_km, segment_end_km, last_km, last_minutes),
+    )
 
 
 @mcp.tool(
     name="check_running_readiness",
     description=(
-        "评估“今天适不适合跑步”：聚合昨晚睡眠、夜间 HRV vs 个人基线、静息心率偏移、身体电量与近 7 天跑量负荷，"
-        "输出确定性红/黄/绿灯、可溯源风险项与建议训练强度上限。"
+        "评估“今天适不适合跑步”与恢复状态：聚合昨晚睡眠、夜间 HRV vs 个人基线、静息心率偏移、身体电量、近期负荷（ACWR/TSB），"
+        "输出红/黄/绿灯、恢复等级、可溯源风险项、建议强度上限，以及推算的“预计完全恢复时间”（仅当天）。"
     ),
 )
 @_safe_tool
@@ -127,7 +173,7 @@ def check_running_readiness(
 
 @mcp.tool(
     name="get_recovery_trends",
-    description="获取过去 N 天（3–90 天，自动跨 28 天分块）的每日睡眠、夜间 HRV、静息心率、身体电量、压力与日跑量趋势对照表。",
+    description="获取过去 N 天（3–90 天，自动跨 28 天分块）的每日睡眠、夜间 HRV、静息心率、身体电量、压力与日跑量趋势对照表；若用户记录了生理周期则附带周期阶段。",
 )
 @_safe_tool
 def get_recovery_trends(
@@ -138,12 +184,28 @@ def get_recovery_trends(
 
 
 @mcp.tool(
-    name="get_runner_profile",
-    description="获取跑者官方心率区间（Z1-Z5 阈值、最大心率、乳酸阈值心率）与最新跑步 VO2Max，用于制定配速或心率课表。",
+    name="get_training_load",
+    description=(
+        "训练负荷全景（推算值）：体能 CTL / 疲劳 ATL / 状态 TSB、急慢性负荷比 ACWR、单调性、近几周跑量与负荷表、"
+        "低/中/高强度分布（80/20）。佳明 Personal API 未开放 Training Status，这些数值由本工具用 TRIMP + PMC 模型推算，"
+        "返回中带 provenance 标注。用于回答“最近练得多不多/有没有过度训练/要不要减量”。"
+    ),
 )
 @_safe_tool
-def get_runner_profile() -> dict[str, Any]:
-    return GarminCoachService().get_runner_profile()
+def get_training_load(days: int = 42, end_date: str | None = None) -> dict[str, Any]:
+    return GarminCoachService().get_training_load(days=days, end_date=end_date)
+
+
+@mcp.tool(
+    name="get_running_fitness",
+    description=(
+        "跑力与体能档案：推算跑力 VDOT（含趋势）、5K/10K/半马/全马成绩预测、E/M/T/I/R 训练配速（均标注为推算），"
+        "并附佳明官方 VO2max 趋势、心率区间、最大/静息/乳酸阈值心率。用于制定配速课表或评估比赛目标。"
+    ),
+)
+@_safe_tool
+def get_running_fitness(end_date: str | None = None) -> dict[str, Any]:
+    return GarminCoachService().get_running_fitness(end_date=end_date)
 
 
 @mcp.tool(
@@ -151,8 +213,19 @@ def get_runner_profile() -> dict[str, Any]:
     description="离线分析本地导出的 .fit 或 .zip 跑步原始文件（无需联网或 API Key，输出完整心率漂移、分段与跑姿指标）。",
 )
 @_safe_tool
-def analyze_fit_file(file_path: str, max_hr: int | None = None) -> dict[str, Any]:
-    return GarminCoachService().analyze_local_fit(file_path, max_hr=max_hr)
+def analyze_fit_file(
+    file_path: str,
+    max_hr: int | None = None,
+    segment_start_km: float | None = None,
+    segment_end_km: float | None = None,
+    last_km: float | None = None,
+    last_minutes: float | None = None,
+) -> dict[str, Any]:
+    return GarminCoachService().analyze_local_fit(
+        file_path,
+        max_hr=max_hr,
+        segment=_segment_spec(segment_start_km, segment_end_km, last_km, last_minutes),
+    )
 
 
 def main() -> None:
