@@ -1,0 +1,138 @@
+"""Command-line interface for garmin-coach-mcp."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import sys
+from typing import Any
+
+from .config import GarminCoachConfig, save_api_key
+from .gateway import GarminPersonalGateway
+from .service import GarminCoachService
+
+
+def _print_json(data: Any) -> None:
+    json.dump(data, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="garmin-coach",
+        description="Deterministic Garmin running coach CLI (built on Garmin's official Personal API).",
+    )
+    parser.add_argument(
+        "--region",
+        choices=["cn", "com"],
+        default=None,
+        help="Override Garmin region ('cn' for garmin.cn, 'com' for garmin.com; defaults to GARMIN_REGION or 'cn').",
+    )
+    parser.add_argument(
+        "--key-file",
+        default=None,
+        help="Optional path to Personal API key file (defaults to ~/.config/garmin/connect-personal-api-key).",
+    )
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_key = sub.add_parser("set-key", help="Save Garmin Personal API key securely (chmod 600).")
+    p_key.add_argument("api_key", nargs="?", default=None, help="Personal API key (omit to read from hidden prompt/stdin).")
+
+    p_status = sub.add_parser("status", help="Check Personal API key & remote connectivity.")
+    p_status.add_argument("--offline", action="store_true", help="Only check local key presence without calling Garmin.")
+
+    p_runs = sub.add_parser("runs", help="List recent runs with deterministic pace & pause metrics.")
+    p_runs.add_argument("--days", type=int, default=14)
+    p_runs.add_argument("--limit", type=int, default=10)
+    p_runs.add_argument("--all-sports", action="store_true")
+
+    p_analyze = sub.add_parser("analyze", help="Analyze a run (latest run by default) including .fit stream decoupling.")
+    p_analyze.add_argument("activity_id", nargs="?", type=int, default=None)
+
+    p_ready = sub.add_parser("readiness", help="Evaluate today's running readiness from sleep, HRV, RHR, and Body Battery.")
+    p_ready.add_argument("--date", default=None, help="Target date YYYY-MM-DD (defaults to today).")
+    p_ready.add_argument("--baseline-days", type=int, default=14)
+
+    p_trends = sub.add_parser("trends", help="Fetch multi-day recovery & running load trends.")
+    p_trends.add_argument("--days", type=int, default=14)
+    p_trends.add_argument("--end-date", default=None)
+
+    sub.add_parser("profile", help="Fetch runner heart rate zones and VO2Max.")
+
+    p_fit = sub.add_parser("fit", help="Offline analysis of a local .fit or .zip file.")
+    p_fit.add_argument("file_path", help="Path to local .fit or .zip file.")
+    p_fit.add_argument("--max-hr", type=int, default=None, help="Optional max HR for 5-zone calculation.")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    cfg = GarminCoachConfig.from_env(
+        region_override=args.region,
+        key_file_override=args.key_file,
+    )
+
+    if args.command == "set-key":
+        raw_key = args.api_key
+        if not raw_key:
+            if sys.stdin.isatty():
+                raw_key = getpass.getpass(f"Paste Garmin Personal API Key ({cfg.key_portal_url}): ")
+            else:
+                raw_key = sys.stdin.read()
+        saved_path = save_api_key(raw_key, cfg.key_file)
+        _print_json(
+            {
+                "saved": True,
+                "key_file": str(saved_path),
+                "region": cfg.region,
+                "base_url": cfg.base_url,
+            }
+        )
+        return 0
+
+    svc = GarminCoachService(GarminPersonalGateway(cfg))
+
+    if args.command == "status":
+        _print_json(svc.auth_status(verify_remote=not args.offline))
+        return 0
+    if args.command == "runs":
+        _print_json(
+            svc.list_recent_runs(
+                days=args.days,
+                limit=args.limit,
+                include_all_sports=args.all_sports,
+            )
+        )
+        return 0
+    if args.command == "analyze":
+        _print_json(svc.analyze_run(activity_id=args.activity_id))
+        return 0
+    if args.command == "readiness":
+        _print_json(
+            svc.check_running_readiness(
+                target_date=args.date,
+                baseline_days=args.baseline_days,
+            )
+        )
+        return 0
+    if args.command == "trends":
+        _print_json(svc.get_recovery_trends(days=args.days, end_date=args.end_date))
+        return 0
+    if args.command == "profile":
+        _print_json(svc.get_runner_profile())
+        return 0
+    if args.command == "fit":
+        _print_json(svc.analyze_local_fit(args.file_path, max_hr=args.max_hr))
+        return 0
+
+    parser.error(f"Unknown command: {args.command}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
